@@ -1,0 +1,30 @@
+# Local stack: Postgres + API + worker. `docker compose up --build`
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: paperhands
+      POSTGRES_PASSWORD: paperhands
+      POSTGRES_DB: paperhands
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperhands"]
+      interval: 3s
+      retries: 20
+  api:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgres://paperhands:paperhands@db:5432/paperhands
+    ports: ["8080:8080"]
+    depends_on: { db: { condition: service_healthy } }
+  worker:
+    build: ./backend
+    command: ["node", "dist/worker.js"]
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgres://paperhands:paperhands@db:5432/paperhands
+    depends_on: { db: { condition: service_healthy } }
+volumes:
+  pgdata:

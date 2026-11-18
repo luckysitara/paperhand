@@ -2,8 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type AppConfig, type Leaderboard, type LiveHistory, type LivePosition, type Me, type PaperAccount, type Rounds } from './api';
 import { useSession } from './session';
 
-export const useRounds = () => useQuery({ queryKey: ['rounds'], queryFn: () => api<Rounds>('/rounds/current'), refetchInterval: 4000 });
+export type RoundTag = '5m' | '15m';
+export const useRounds = (tag: RoundTag = '15m') =>
+  useQuery({ queryKey: ['rounds', tag], queryFn: () => api<Rounds>(`/rounds/current?tag=${tag}`), refetchInterval: 4000 });
 export const useConfig = () => useQuery({ queryKey: ['config'], queryFn: () => api<AppConfig>('/config'), staleTime: 60_000 });
+
+export interface BtcPrice { t: number; p: number }
+export const useBtcPrices = (hours: 1 | 4 = 1) =>
+  useQuery({ queryKey: ['btc', hours], queryFn: () => api<{ prices: BtcPrice[] }>(`/btc/klines?hours=${hours}`), refetchInterval: 60_000, staleTime: 30_000 });
 
 export function useMe() {
   const { token } = useSession();

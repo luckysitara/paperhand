@@ -5,8 +5,8 @@ import { activeSeason, settleResolvedMarkets } from '../services/paper.js';
 import { rolloverIfDue, takeSnapshot } from '../services/seasons.js';
 
 /** Pulls every Forecast round Jupiter lists (live and scheduled) into the cache. */
-export async function syncForecastRounds(db: Db, jup: Pick<JupiterClient, 'forecastMarkets'>): Promise<number> {
-  const markets = await jup.forecastMarkets();
+export async function syncForecastRounds(db: Db, jup: Pick<JupiterClient, 'allForecastMarkets'>): Promise<number> {
+  const markets = await jup.allForecastMarkets();
   for (const m of markets) await upsertMarket(db, m);
   return markets.length;
 }

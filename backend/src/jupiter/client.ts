@@ -13,6 +13,7 @@ export interface Market {
   title: string;
   /** 'UP' | 'DOWN' for Forecast markets, null otherwise. */
   sideLabel: 'UP' | 'DOWN' | null;
+  tag: '5m' | '15m' | null;
   status: 'open' | 'closed' | 'cancelled';
   result: 'yes' | 'no' | null;
   tradable: boolean;
@@ -113,7 +114,7 @@ function priceToMicro(v: unknown): bigint | null {
   return BigInt(m[1]) * MICRO + BigInt((m[2] ?? '').slice(0, 6).padEnd(6, '0'));
 }
 
-export function normaliseMarket(raw: unknown, eventId?: string): Market | null {
+export function normaliseMarket(raw: unknown, eventId?: string, tag?: '5m' | '15m' | null): Market | null {
   if (!isObj(raw) || typeof raw.marketId !== 'string') return null;
   const meta = isObj(raw.metadata) ? raw.metadata : {};
   const pricing = isObj(raw.pricing) ? raw.pricing : {};
@@ -122,21 +123,24 @@ export function normaliseMarket(raw: unknown, eventId?: string): Market | null {
   const status = String(raw.status ?? meta.status ?? 'closed').toLowerCase();
   const result = raw.result === 'yes' || raw.result === 'no' ? raw.result : null;
   const provider = String(raw.provider ?? (id.startsWith('BISON-') ? 'bisonfi' : 'unknown'));
+  const isForecast = provider === 'bisonfi';
+  const HALF = BigInt(500_000);
   return {
     marketId: id,
     eventId: String(raw.eventId ?? eventId ?? ''),
     provider,
     title: String(raw.title ?? meta.title ?? id),
     sideLabel: suffix === 'UP' || suffix === 'DOWN' ? suffix : null,
+    tag: tag ?? null,
     status: status === 'open' || status === 'cancelled' ? status : 'closed',
     result,
     tradable: typeof raw.tradable === 'boolean' ? raw.tradable : status === 'open',
     openTime: parseTime(raw.openTime ?? meta.openTime),
     closeTime: parseTime(raw.closeTime ?? meta.closeTime),
-    buyYes: optBig(pricing.buyYesPriceUsd),
-    sellYes: optBig(pricing.sellYesPriceUsd),
-    buyNo: optBig(pricing.buyNoPriceUsd),
-    sellNo: optBig(pricing.sellNoPriceUsd),
+    buyYes: optBig(pricing.buyYesPriceUsd) ?? (isForecast ? HALF : null),
+    sellYes: optBig(pricing.sellYesPriceUsd) ?? (isForecast ? HALF : null),
+    buyNo: optBig(pricing.buyNoPriceUsd) ?? (isForecast ? HALF : null),
+    sellNo: optBig(pricing.sellNoPriceUsd) ?? (isForecast ? HALF : null),
   };
 }
 
@@ -248,9 +252,9 @@ export class JupiterClient {
     return json;
   }
 
-  /** Forecast 15-minute BTC rounds, each event normalised into its UP and DOWN markets. */
-  async forecastMarkets(): Promise<Market[]> {
-    const q = new URLSearchParams({ provider: 'bisonfi', category: 'crypto', tag: '15m', includeMarkets: 'true' });
+  /** Forecast BTC rounds for a given timeframe, each event normalised into its UP and DOWN markets. */
+  async forecastMarkets(tag: '5m' | '15m' = '15m'): Promise<Market[]> {
+    const q = new URLSearchParams({ provider: 'bisonfi', category: 'crypto', tag, includeMarkets: 'true' });
     const json = await this.call('GET', `/events?${q}`);
     const events = isObj(json) && Array.isArray(json.data) ? json.data : [];
     const out: Market[] = [];
@@ -258,11 +262,17 @@ export class JupiterClient {
       if (!isObj(ev)) continue;
       const eventId = String(ev.eventId ?? '');
       for (const m of Array.isArray(ev.markets) ? ev.markets : []) {
-        const n = normaliseMarket(m, eventId);
+        const n = normaliseMarket(m, eventId, tag);
         if (n && n.provider === 'bisonfi') out.push(n);
       }
     }
     return out;
+  }
+
+  /** Fetch both 5m and 15m Forecast markets. */
+  async allForecastMarkets(): Promise<Market[]> {
+    const [m5, m15] = await Promise.all([this.forecastMarkets('5m'), this.forecastMarkets('15m')]);
+    return [...m5, ...m15];
   }
 
   async market(marketId: string): Promise<Market | null> {

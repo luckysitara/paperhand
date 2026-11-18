@@ -8,6 +8,7 @@ export interface MarketRow {
   provider: string;
   title: string;
   side_label: string | null;
+  tag: string | null;
   status: string;
   result: 'yes' | 'no' | null;
   tradable: boolean;
@@ -22,17 +23,17 @@ export interface MarketRow {
 
 export async function upsertMarket(q: Queryable, m: Market): Promise<void> {
   await q.query(
-    `INSERT INTO markets (market_id, event_id, provider, title, side_label, status, result, tradable, open_time, close_time,
+    `INSERT INTO markets (market_id, event_id, provider, title, side_label, tag, status, result, tradable, open_time, close_time,
                           buy_yes_micro, sell_yes_micro, buy_no_micro, sell_no_micro, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, now())
      ON CONFLICT (market_id) DO UPDATE SET
        status = EXCLUDED.status, result = EXCLUDED.result, tradable = EXCLUDED.tradable,
        open_time = COALESCE(EXCLUDED.open_time, markets.open_time), close_time = COALESCE(EXCLUDED.close_time, markets.close_time),
        buy_yes_micro = EXCLUDED.buy_yes_micro, sell_yes_micro = EXCLUDED.sell_yes_micro,
        buy_no_micro = EXCLUDED.buy_no_micro, sell_no_micro = EXCLUDED.sell_no_micro,
-       title = EXCLUDED.title, updated_at = now()`,
+       title = EXCLUDED.title, tag = COALESCE(EXCLUDED.tag, markets.tag), updated_at = now()`,
     [
-      m.marketId, m.eventId, m.provider, m.title, m.sideLabel, m.status, m.result, m.tradable,
+      m.marketId, m.eventId, m.provider, m.title, m.sideLabel, m.tag, m.status, m.result, m.tradable,
       m.openTime?.toISOString() ?? null, m.closeTime?.toISOString() ?? null,
       m.buyYes, m.sellYes, m.buyNo, m.sellNo,
     ],
@@ -61,10 +62,14 @@ export function marketView(r: MarketRow) {
 }
 
 /** Current Forecast round (open now, earliest close) and the next scheduled one. */
-export async function currentRounds(q: Queryable, now = new Date()) {
+export async function currentRounds(q: Queryable, now = new Date(), tag?: string) {
+  const lookback = tag === '5m' ? '5 minutes' : '15 minutes';
+  const tagFilter = tag ? ` AND tag = $2` : '';
+  const params: unknown[] = [now.toISOString()];
+  if (tag) params.push(tag);
   const { rows } = await q.query<MarketRow>(
-    `SELECT * FROM markets WHERE provider = 'bisonfi' AND close_time > $1::timestamptz - interval '15 minutes' ORDER BY close_time, side_label DESC`,
-    [now.toISOString()],
+    `SELECT * FROM markets WHERE provider = 'bisonfi' AND close_time > $1::timestamptz - interval '${lookback}'${tagFilter} ORDER BY close_time, side_label DESC`,
+    params,
   );
   const byEvent = new Map<string, MarketRow[]>();
   for (const r of rows) byEvent.set(r.event_id, [...(byEvent.get(r.event_id) ?? []), r]);

@@ -89,7 +89,21 @@ export function buildApp(deps: AppDeps) {
     };
   });
 
-  app.get('/rounds/current', async () => currentRounds(deps.db));
+  app.get('/btc/klines', async (req) => {
+    const q = req.query as Record<string, string | undefined>;
+    const hours = q.hours === '4' || q.hours === '24' ? Number(q.hours) : 1;
+    const url = `https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=${hours / 24}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return { prices: [] };
+    const data = (await res.json()) as { prices: [number, number][] };
+    return { prices: data.prices.map(([t, p]) => ({ t, p: Math.round(p * 100) / 100 })) };
+  });
+
+  app.get('/rounds/current', async (req) => {
+    const tag = req.query && typeof (req.query as Record<string, unknown>).tag === 'string' ? (req.query as Record<string, string>).tag : undefined;
+    const validTag = tag === '5m' || tag === '15m' ? tag : undefined;
+    return currentRounds(deps.db, new Date(), validTag);
+  });
 
   app.get('/leaderboard', async (req) => leaderboard(deps.db, req.session?.userId));
 

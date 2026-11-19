@@ -4,7 +4,6 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { BtcChart } from '@/components/BtcChart';
-import { RoundDial } from '@/components/RoundDial';
 import { Button, Card, ErrorNote, Line, Row, Screen, Segmented, Sheet, T } from '@/components/ui';
 import { ApiError, type LiveBuild, type MarketView, type Round } from '@/lib/api';
 import { mmss, useServerNow } from '@/lib/clock';
@@ -123,49 +122,68 @@ export default function Play() {
         </View>
       </Row>
 
-      <Card style={{ gap: space(3) }}>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <View>
-            <T size="xs" tone="muted">BTC/USD</T>
-            <T size="lg" weight="bold">{lastPrice ? `$${lastPrice.p.toLocaleString()}` : '...'}</T>
-          </View>
-          {lastPrice ? (
-            <View style={{ alignItems: 'flex-end', backgroundColor: priceChange >= 0 ? colors.upSoft : colors.downSoft, paddingHorizontal: space(2), paddingVertical: space(1), borderRadius: radius.sm }}>
-              <T size="sm" weight="bold" tone={priceChange >= 0 ? 'up' : 'down'}>
-                {priceChange >= 0 ? '+' : ''}{priceChange.toFixed(2)}%
-              </T>
-              <T size="xs" tone="muted">1h</T>
-            </View>
-          ) : null}
-        </Row>
-        {btc.data?.prices ? <BtcChart prices={btc.data.prices} /> : null}
-      </Card>
-
       <View style={{ width: 180 }}>
         <Segmented<RoundTag> value={tag} onChange={setTag} options={[{ value: '5m', label: '5 min' }, { value: '15m', label: '15 min' }]} />
       </View>
 
       {activeRound ? (
-        <Card style={{ alignItems: 'center', paddingVertical: space(5) }}>
-          <T size="sm" tone="muted">
-            BTC {tag === '5m' ? '5' : '15'}-minute round{isUpcoming ? ' • upcoming' : ''}
-          </T>
-          {live ? (
-            <RoundDial openTime={live.openTime} closeTime={live.closeTime} now={now} lockoutSec={lockout} />
-          ) : next?.openTime ? (
-            <View style={{ alignItems: 'center', gap: space(1), paddingVertical: space(3) }}>
-              <T size="xxl" weight="bold" tone="accent">{mmss(msUntilOpen)}</T>
-              <T size="xs" tone="muted">until round opens</T>
+        <Card style={{ gap: space(3), paddingVertical: space(4) }}>
+          {/* Header row: title + timer */}
+          <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <T size="sm" weight="bold">BTC Up or Down {tag === '5m' ? '5m' : '15m'}</T>
+              {activeRound.openTime && activeRound.closeTime ? (
+                <T size="xs" tone="muted">
+                  {new Date(activeRound.openTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {new Date(activeRound.closeTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </T>
+              ) : null}
+              {live ? (
+                <Row style={{ gap: space(1), alignItems: 'center' }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.up }} />
+                  <T size="xs" tone="up" weight="medium">Live</T>
+                </Row>
+              ) : (
+                <Row style={{ gap: space(1), alignItems: 'center' }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} />
+                  <T size="xs" tone="accent" weight="medium">Upcoming</T>
+                </Row>
+              )}
             </View>
-          ) : null}
-          <View style={{ alignSelf: 'stretch', gap: space(2) }}>
-            <View style={{ flexDirection: 'row', height: 8, borderRadius: radius.pill, overflow: 'hidden' }} accessibilityLabel={`Market odds: Up ${upPct} percent, Down ${100 - upPct} percent`}>
+            <View style={{ alignItems: 'flex-end', backgroundColor: colors.surface, paddingHorizontal: space(3), paddingVertical: space(2), borderRadius: radius.md }}>
+              <T size="lg" weight="bold" tone={live && msLeft <= lockout * 1000 ? 'down' : 'accent'}>
+                {live ? mmss(msLeft) : mmss(msUntilOpen)}
+              </T>
+              <T size="xs" tone="muted">{live ? 'ends in' : 'opens in'}</T>
+            </View>
+          </Row>
+
+          {/* Price info row */}
+          <Row style={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
+            <View>
+              <T size="xs" tone="muted">Current price</T>
+              <T size="lg" weight="bold">{lastPrice ? `$${lastPrice.p.toLocaleString()}` : '...'}</T>
+            </View>
+            {lastPrice ? (
+              <View style={{ alignItems: 'flex-end' }}>
+                <T size="sm" weight="bold" tone={priceChange >= 0 ? 'up' : 'down'}>
+                  {priceChange >= 0 ? '+' : ''}{priceChange.toFixed(2)}%
+                </T>
+              </View>
+            ) : null}
+          </Row>
+
+          {/* Live chart */}
+          {btc.data?.prices ? <BtcChart prices={btc.data.prices} /> : null}
+
+          {/* Up/Down bar */}
+          <View style={{ gap: space(2) }}>
+            <View style={{ flexDirection: 'row', height: 6, borderRadius: radius.pill, overflow: 'hidden' }} accessibilityLabel={`Market odds: Up ${upPct} percent, Down ${100 - upPct} percent`}>
               <View style={{ flex: upPct, backgroundColor: colors.up }} />
               <View style={{ flex: 100 - upPct, backgroundColor: colors.down }} />
             </View>
             <Row style={{ justifyContent: 'space-between' }}>
-              <T size="sm" tone="up" weight="medium">Up {upPct}%</T>
-              <T size="sm" tone="down" weight="medium">Down {100 - upPct}%</T>
+              <T size="xs" tone="up" weight="medium">{upPct}% Up</T>
+              <T size="xs" tone="down" weight="medium">{100 - upPct}% Down</T>
             </Row>
           </View>
         </Card>

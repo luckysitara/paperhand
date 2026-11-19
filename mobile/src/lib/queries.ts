@@ -9,7 +9,7 @@ export const useConfig = () => useQuery({ queryKey: ['config'], queryFn: () => a
 
 export interface BtcPrice { t: number; p: number }
 export const useBtcPrices = (hours: 1 | 4 = 1) =>
-  useQuery({ queryKey: ['btc', hours], queryFn: () => api<{ prices: BtcPrice[] }>(`/btc/klines?hours=${hours}`), refetchInterval: 60_000, staleTime: 30_000 });
+  useQuery({ queryKey: ['btc', hours], queryFn: () => api<{ prices: BtcPrice[] }>(`/btc/klines?hours=${hours}`), refetchInterval: 15_000, staleTime: 10_000 });
 
 export function useMe() {
   const { token } = useSession();

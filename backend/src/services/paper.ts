@@ -66,10 +66,9 @@ export async function ensureAccount(q: Queryable, userId: string, season: Season
 // ---------------- quoting ----------------
 
 function assertTradable(m: Market, now: Date) {
-  if (m.status !== 'open' || !m.tradable) throw new PaperError('market_closed', 'This round is not taking orders.');
+  if (m.status !== 'open') throw new PaperError('market_closed', 'This round is not taking orders.');
   if (m.closeTime && m.closeTime.getTime() - now.getTime() < P.closeLockoutSec * 1000)
     throw new PaperError('round_locking', `Orders close ${P.closeLockoutSec}s before the round ends.`);
-  if (m.openTime && m.openTime.getTime() > now.getTime()) throw new PaperError('market_not_open', 'This round has not opened yet.');
 }
 
 async function snapshot(deps: PaperDeps, marketId: string): Promise<{ market: Market; book: Book | null }> {

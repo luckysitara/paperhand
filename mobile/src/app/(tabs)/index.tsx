@@ -5,10 +5,10 @@ import { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { BtcChart } from '@/components/BtcChart';
 import { Button, Card, ErrorNote, Line, Row, Screen, Segmented, Sheet, T } from '@/components/ui';
-import { ApiError, type LiveBuild, type MarketView, type Round } from '@/lib/api';
+import { ApiError, type LiveBuild, type MarketView, type PaperPosition, type Round } from '@/lib/api';
 import { mmss, useServerNow } from '@/lib/clock';
 import { cents, contracts, estimateBuy, toMicro, usd } from '@/lib/money';
-import { useBtcPrices, useConfig, useMe, usePaperAccount, useRounds, type RoundTag } from '@/lib/queries';
+import { useConfig, useMe, usePaperAccount, usePriceTicks, useRounds, type RoundTag } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { radius, space, type Mode } from '@/lib/theme';
 import { buildLive, placeOrder } from '@/lib/trade';
@@ -26,17 +26,166 @@ function winner(round: Round): 'UP' | 'DOWN' | null {
   return won?.side ?? null;
 }
 
+function RoundCard({ round, tag, now, isLive, lockout, onPick, positions }: {
+  round: Round;
+  tag: RoundTag;
+  now: number;
+  isLive: boolean;
+  lockout: number;
+  onPick: (m: MarketView) => void;
+  positions: PaperPosition[];
+}) {
+  const { colors } = useSession();
+  const { up, down } = upDown(round);
+  const msLeft = round.closeTime ? Date.parse(round.closeTime) - now : 0;
+  const msUntilOpen = round.openTime ? Date.parse(round.openTime) - now : 0;
+  const isUpcoming = !isLive;
+  const locked = isLive && msLeft <= lockout * 1000;
+
+  const openTs = round.openTime ? Date.parse(round.openTime) : undefined;
+  const stableNow = Math.floor(now / 30_000) * 30_000;
+  const tagMinutes = tag === '5m' ? 5 : 15;
+  const chartFrom = isLive && openTs != null ? openTs - 2 * 60 * 1000 : stableNow - tagMinutes * 60 * 1000;
+  const ticks = usePriceTicks(chartFrom);
+  const prices = ticks.data?.prices ?? [];
+
+  const beatPrice = useMemo(() => {
+    if (!isLive || !openTs || !prices.length) return null;
+    const afterOpen = prices.filter((p) => p.t >= openTs);
+    return afterOpen.length ? afterOpen[0].p : null;
+  }, [prices, openTs, isLive]);
+
+  const currentPrice = prices.length ? prices[prices.length - 1].p : null;
+  const priceDelta = beatPrice && currentPrice ? currentPrice - beatPrice : null;
+  const priceBps = beatPrice && priceDelta ? Math.round((priceDelta / beatPrice) * 10000) : null;
+
+  const upPct = up?.buyYesMicro ? Math.round(Number(up.buyYesMicro) / 10_000) : 50;
+
+  return (
+    <Card style={{ gap: space(3), paddingVertical: space(4) }}>
+      {/* Header */}
+      <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <T size="sm" weight="bold">BTC Up or Down {tag === '5m' ? '5m' : '15m'}</T>
+          {round.openTime && round.closeTime ? (
+            <T size="xs" tone="muted">
+              {new Date(round.openTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} – {new Date(round.closeTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </T>
+          ) : null}
+          {isLive ? (
+            <Row style={{ gap: space(1), alignItems: 'center' }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.up }} />
+              <T size="xs" tone="up" weight="medium">Live</T>
+            </Row>
+          ) : (
+            <Row style={{ gap: space(1), alignItems: 'center' }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} />
+              <T size="xs" tone="accent" weight="medium">Upcoming</T>
+            </Row>
+          )}
+        </View>
+        <View style={{ alignItems: 'flex-end', backgroundColor: colors.surface, paddingHorizontal: space(3), paddingVertical: space(2), borderRadius: radius.md }}>
+          <T size="lg" weight="bold" tone={locked ? 'down' : 'accent'}>
+            {isLive ? mmss(msLeft) : mmss(msUntilOpen)}
+          </T>
+          <T size="xs" tone="muted">{isLive ? 'ends in' : 'opens in'}</T>
+        </View>
+      </Row>
+
+      {/* Price info */}
+      <View style={{ gap: space(1) }}>
+        {beatPrice != null ? (
+          <Row style={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
+            <View>
+              <T size="xs" tone="muted">Price to beat</T>
+              <T size="md" weight="bold">${beatPrice.toLocaleString()}</T>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <T size="xs" tone="muted">Current price</T>
+              <T size="md" weight="bold">{currentPrice != null ? `$${currentPrice.toLocaleString()}` : '...'}</T>
+            </View>
+          </Row>
+        ) : (
+          <View>
+            <T size="xs" tone="muted">Current price</T>
+            <T size="md" weight="bold">{currentPrice != null ? `$${currentPrice.toLocaleString()}` : '...'}</T>
+          </View>
+        )}
+        {priceDelta != null && priceBps != null ? (
+          <T size="sm" weight="bold" tone={priceDelta >= 0 ? 'up' : 'down'}>
+            {priceDelta >= 0 ? '+' : ''}${Math.abs(priceDelta).toFixed(2)}  {priceDelta >= 0 ? '+' : ''}{priceBps} bps
+          </T>
+        ) : null}
+      </View>
+
+      {/* Chart */}
+      {prices.length >= 2 ? <BtcChart prices={prices} beatPrice={beatPrice ?? undefined} /> : null}
+
+      {/* Odds bar */}
+      <View style={{ gap: space(2) }}>
+        <View style={{ flexDirection: 'row', height: 6, borderRadius: radius.pill, overflow: 'hidden' }}
+          accessibilityLabel={`Market odds: Up ${upPct} percent, Down ${100 - upPct} percent`}>
+          <View style={{ flex: upPct, backgroundColor: colors.up }} />
+          <View style={{ flex: 100 - upPct, backgroundColor: colors.down }} />
+        </View>
+        <Row style={{ justifyContent: 'space-between' }}>
+          <T size="xs" tone="up" weight="medium">{upPct}% Up</T>
+          <T size="xs" tone="down" weight="medium">{100 - upPct}% Down</T>
+        </Row>
+      </View>
+
+      {/* Up/Down buttons */}
+      <Row style={{ gap: space(3) }}>
+        <View style={{ flex: 1 }}>
+          <Button label={`Up  ${cents(up?.buyYesMicro)}`} tone="up" onPress={() => up && onPick(up)} disabled={!up?.buyYesMicro} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Button label={`Down  ${cents(down?.buyYesMicro)}`} tone="down" onPress={() => down && onPick(down)} disabled={!down?.buyYesMicro} />
+        </View>
+      </Row>
+
+      {locked ? <T size="xs" tone="muted">Orders close one minute before the round ends.</T> : null}
+      {isUpcoming ? <T size="xs" tone="muted">Place your call now. It will fill when the round opens.</T> : null}
+
+      {/* Active positions on this round */}
+      {positions.length > 0 ? (
+        <View style={{ gap: space(2), borderTopWidth: 1, borderTopColor: colors.line, paddingTop: space(3) }}>
+          <T size="xs" weight="bold" tone="muted">Your positions</T>
+          {positions.map((p) => {
+            const pnlMicro = p.status === 'open' ? p.unrealizedPnlMicro : p.realizedPnlMicro;
+            const pnlNum = Number(pnlMicro);
+            return (
+              <Row key={p.id} style={{ justifyContent: 'space-between' }}>
+                <Row style={{ gap: space(1) }}>
+                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: p.sideLabel === 'UP' ? colors.up : colors.down }} />
+                  <T size="sm" weight="medium" tone={p.sideLabel === 'UP' ? 'up' : 'down'}>{p.sideLabel === 'UP' ? 'Up' : 'Down'}</T>
+                  <T size="sm" tone="muted">{usd(p.costBasisMicro)}</T>
+                </Row>
+                <Row style={{ gap: space(2) }}>
+                  <T size="sm" weight="bold" tone={pnlNum > 0 ? 'up' : pnlNum < 0 ? 'down' : 'muted'}>
+                    {usd(pnlMicro, { sign: true })}
+                  </T>
+                  <T size="xs" tone="muted">{p.status === 'open' ? 'open' : p.status}</T>
+                </Row>
+              </Row>
+            );
+          })}
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
 export default function Play() {
   const { mode, setMode, wallet, colors } = useSession();
   const router = useRouter();
   const qc = useQueryClient();
-  const [tag, setTag] = useState<RoundTag>('5m');
-  const rounds = useRounds(tag);
+  const rounds5m = useRounds('5m');
+  const rounds15m = useRounds('15m');
   const config = useConfig();
   const me = useMe();
   const account = usePaperAccount();
-  const btc = useBtcPrices(1);
-  const now = useServerNow(rounds.data?.serverTime);
+  const now = useServerNow(rounds5m.data?.serverTime ?? rounds15m.data?.serverTime);
 
   const [amount, setAmount] = useState(10);
   const [pick, setPick] = useState<MarketView | null>(null);
@@ -45,20 +194,8 @@ export default function Play() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  const live = rounds.data?.live ?? null;
-  const next = rounds.data?.next ?? null;
-  const activeRound = live ?? next;
-  const { up, down } = upDown(activeRound);
   const lockout = config.data?.closeLockoutSec ?? 60;
-  const msLeft = live?.closeTime ? Date.parse(live.closeTime) - now : 0;
-  const isLive = !!live && msLeft > lockout * 1000;
-  const isUpcoming = !live && !!next;
-  const msUntilOpen = next?.openTime ? Date.parse(next.openTime) - now : 0;
   const liveReady = !!config.data?.liveEnabled && !!me.data?.liveEnabled && !!config.data?.region.liveAllowed;
-
-  const lastPrice = btc.data?.prices?.length ? btc.data.prices[btc.data.prices.length - 1] : null;
-  const firstPrice = btc.data?.prices?.length ? btc.data.prices[0] : null;
-  const priceChange = lastPrice && firstPrice ? ((lastPrice.p - firstPrice.p) / firstPrice.p) * 100 : 0;
 
   const switchMode = (m: Mode) => {
     if (m === 'live' && !liveReady) {
@@ -68,6 +205,17 @@ export default function Play() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setMode(m);
   };
+
+  const roundCards = useMemo(() => {
+    const cards: { round: Round; tag: RoundTag; isLive: boolean; recent: Round[] }[] = [];
+    const r5 = rounds5m.data;
+    const r15 = rounds15m.data;
+    if (r5?.live) cards.push({ round: r5.live, tag: '5m', isLive: true, recent: r5.recent });
+    else if (r5?.next) cards.push({ round: r5.next, tag: '5m', isLive: false, recent: r5.recent });
+    if (r15?.live) cards.push({ round: r15.live, tag: '15m', isLive: true, recent: r15.recent });
+    else if (r15?.next) cards.push({ round: r15.next, tag: '15m', isLive: false, recent: r15.recent });
+    return cards;
+  }, [rounds5m.data, rounds15m.data]);
 
   const openTicket = async (m: MarketView | null) => {
     if (!m) return;
@@ -108,13 +256,14 @@ export default function Play() {
   };
 
   const est = useMemo(() => estimateBuy(amount, pick?.buyYesMicro ?? null), [amount, pick]);
-  const upPct = up?.buyYesMicro ? Math.round(Number(up.buyYesMicro) / 10_000) : 50;
+  const isLoading = rounds5m.isLoading && rounds15m.isLoading;
+  const hasRounds = roundCards.length > 0;
 
   return (
     <Screen>
       <Row style={{ justifyContent: 'space-between' }}>
         <View style={{ width: 168 }}>
-          <Segmented<Mode> value={mode} onChange={switchMode} options={[{ value: 'paper', label: 'Paper' }, { value: 'live', label: 'Live' }]} />
+          <Segmented value={mode} onChange={switchMode} options={[{ value: 'paper', label: 'Paper' }, { value: 'live', label: 'Live' }]} />
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <T size="xs" tone="muted">{mode === 'paper' ? 'Paper balance' : 'Real money'}</T>
@@ -122,80 +271,7 @@ export default function Play() {
         </View>
       </Row>
 
-      <View style={{ width: 180 }}>
-        <Segmented<RoundTag> value={tag} onChange={setTag} options={[{ value: '5m', label: '5 min' }, { value: '15m', label: '15 min' }]} />
-      </View>
-
-      {activeRound ? (
-        <Card style={{ gap: space(3), paddingVertical: space(4) }}>
-          {/* Header row: title + timer */}
-          <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <T size="sm" weight="bold">BTC Up or Down {tag === '5m' ? '5m' : '15m'}</T>
-              {activeRound.openTime && activeRound.closeTime ? (
-                <T size="xs" tone="muted">
-                  {new Date(activeRound.openTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {new Date(activeRound.closeTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </T>
-              ) : null}
-              {live ? (
-                <Row style={{ gap: space(1), alignItems: 'center' }}>
-                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.up }} />
-                  <T size="xs" tone="up" weight="medium">Live</T>
-                </Row>
-              ) : (
-                <Row style={{ gap: space(1), alignItems: 'center' }}>
-                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} />
-                  <T size="xs" tone="accent" weight="medium">Upcoming</T>
-                </Row>
-              )}
-            </View>
-            <View style={{ alignItems: 'flex-end', backgroundColor: colors.surface, paddingHorizontal: space(3), paddingVertical: space(2), borderRadius: radius.md }}>
-              <T size="lg" weight="bold" tone={live && msLeft <= lockout * 1000 ? 'down' : 'accent'}>
-                {live ? mmss(msLeft) : mmss(msUntilOpen)}
-              </T>
-              <T size="xs" tone="muted">{live ? 'ends in' : 'opens in'}</T>
-            </View>
-          </Row>
-
-          {/* Price info row */}
-          <Row style={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
-            <View>
-              <T size="xs" tone="muted">Current price</T>
-              <T size="lg" weight="bold">{lastPrice ? `$${lastPrice.p.toLocaleString()}` : '...'}</T>
-            </View>
-            {lastPrice ? (
-              <View style={{ alignItems: 'flex-end' }}>
-                <T size="sm" weight="bold" tone={priceChange >= 0 ? 'up' : 'down'}>
-                  {priceChange >= 0 ? '+' : ''}{priceChange.toFixed(2)}%
-                </T>
-              </View>
-            ) : null}
-          </Row>
-
-          {/* Live chart */}
-          {btc.data?.prices ? <BtcChart prices={btc.data.prices} /> : null}
-
-          {/* Up/Down bar */}
-          <View style={{ gap: space(2) }}>
-            <View style={{ flexDirection: 'row', height: 6, borderRadius: radius.pill, overflow: 'hidden' }} accessibilityLabel={`Market odds: Up ${upPct} percent, Down ${100 - upPct} percent`}>
-              <View style={{ flex: upPct, backgroundColor: colors.up }} />
-              <View style={{ flex: 100 - upPct, backgroundColor: colors.down }} />
-            </View>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <T size="xs" tone="up" weight="medium">{upPct}% Up</T>
-              <T size="xs" tone="down" weight="medium">{100 - upPct}% Down</T>
-            </Row>
-          </View>
-        </Card>
-      ) : (
-        <Card>
-          <T weight="bold">{rounds.isLoading ? 'Loading the round...' : 'No round is open right now'}</T>
-          <T tone="muted" size="sm">
-            {rounds.isError ? "Can't reach the server. Pull down or try again shortly." : 'Rounds are scheduled by Jupiter. Check back in a few minutes.'}
-          </T>
-        </Card>
-      )}
-
+      {/* Amount selector */}
       <View style={{ gap: space(2) }}>
         <T size="sm" tone="muted">Amount</T>
         <Row style={{ flexWrap: 'wrap' }}>
@@ -216,16 +292,45 @@ export default function Play() {
         </Row>
       </View>
 
-      <Row style={{ gap: space(3) }}>
-        <View style={{ flex: 1 }}>
-          <Button label={`Up  ${cents(up?.buyYesMicro)}`} tone="up" onPress={() => openTicket(up)} disabled={!up?.buyYesMicro} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Button label={`Down  ${cents(down?.buyYesMicro)}`} tone="down" onPress={() => openTicket(down)} disabled={!down?.buyYesMicro} />
-        </View>
-      </Row>
-      {live && !isLive ? <T size="sm" tone="muted">Orders close one minute before the round ends. The result settles automatically.</T> : null}
-      {isUpcoming ? <T size="sm" tone="muted">Place your call now. It will fill when the round opens.</T> : null}
+      {/* Round cards */}
+      {hasRounds ? (
+        roundCards.map(({ round, tag, isLive, recent }) => {
+          const marketIds = new Set(round.markets.map((m) => m.marketId));
+          const roundPositions = (account.data?.positions ?? []).filter((p) => marketIds.has(p.marketId));
+          return (
+          <View key={round.eventId} style={{ gap: space(3) }}>
+            <RoundCard
+              round={round}
+              tag={tag}
+              now={now}
+              isLive={isLive}
+              lockout={lockout}
+              onPick={openTicket}
+              positions={roundPositions}
+            />
+            {/* Past outcomes */}
+            {recent.length > 0 ? (
+              <Row>
+                <T size="xs" tone="muted" style={{ marginRight: space(2) }}>Past</T>
+                {recent.map((r) => {
+                  const w = winner(r);
+                  return (
+                    <View key={r.eventId} style={{ width: 0, height: 0, borderLeftWidth: 6, borderRightWidth: 6, borderLeftColor: 'transparent', borderRightColor: 'transparent', marginHorizontal: 2, ...(w === 'UP' ? { borderBottomWidth: 10, borderBottomColor: colors.up } : w === 'DOWN' ? { borderTopWidth: 10, borderTopColor: colors.down } : { borderBottomWidth: 10, borderBottomColor: colors.muted }) }} />
+                  );
+                })}
+              </Row>
+            ) : null}
+          </View>
+          );
+        })
+      ) : (
+        <Card>
+          <T weight="bold">{isLoading ? 'Loading rounds...' : 'No rounds open right now'}</T>
+          <T tone="muted" size="sm">
+            {rounds5m.isError || rounds15m.isError ? "Can't reach the server. Pull down or try again shortly." : 'Rounds are scheduled by Jupiter. Check back in a few minutes.'}
+          </T>
+        </Card>
+      )}
 
       {done ? (
         <Card style={{ borderColor: colors.up, backgroundColor: colors.upSoft }}>
@@ -234,29 +339,11 @@ export default function Play() {
       ) : null}
       {!pick ? <ErrorNote message={error} /> : null}
 
-      {rounds.data?.recent.length ? (
-        <View style={{ gap: space(2) }}>
-          <T size="sm" tone="muted">Last rounds</T>
-          <Row>
-            {rounds.data.recent.map((r) => {
-              const w = winner(r);
-              return (
-                <View key={r.eventId} style={{ paddingVertical: space(1), paddingHorizontal: space(3), borderRadius: radius.pill, backgroundColor: w === 'UP' ? colors.upSoft : w === 'DOWN' ? colors.downSoft : colors.surface, borderWidth: 1, borderColor: colors.line }}>
-                  <T size="xs" weight="bold" tone={w === 'UP' ? 'up' : w === 'DOWN' ? 'down' : 'muted'}>{w === 'UP' ? 'Up' : w === 'DOWN' ? 'Down' : 'Settling'}</T>
-                </View>
-              );
-            })}
-          </Row>
-        </View>
-      ) : null}
-
+      {/* Order confirmation sheet */}
       <Sheet visible={!!pick} onClose={() => !busy && setPick(null)}>
         <T size="xl" weight="bold" tone={pick?.side === 'UP' ? 'up' : 'down'}>
           {pick?.side === 'UP' ? 'BTC closes up' : 'BTC closes down'}
         </T>
-        {isUpcoming && next?.openTime ? (
-          <T size="sm" tone="accent" weight="medium">Round opens in {mmss(msUntilOpen)}</T>
-        ) : null}
         {mode === 'live' ? (
           liveQuote ? (
             <View style={{ gap: space(2) }}>

@@ -9,6 +9,7 @@ import { RateLimiter } from './lib/ratelimit.js';
 import { countryBlocked, regionFromHeaders } from './lib/region.js';
 import { LiveError, buildLiveBuy, buildLiveSell, executeLive, liveHistory, livePositions, type LiveDeps } from './services/live.js';
 import { currentRounds } from './services/markets.js';
+import { getTicks } from './services/pricefeed.js';
 import { PaperError, accountSummary, placePaperBuy, placePaperSell } from './services/paper.js';
 import { leaderboard } from './services/seasons.js';
 import type { Simulator } from './services/txguard.js';
@@ -97,6 +98,13 @@ export function buildApp(deps: AppDeps) {
     if (!res.ok) return { prices: [] };
     const data = (await res.json()) as { prices: [number, number][] };
     return { prices: data.prices.map(([t, p]) => ({ t, p: Math.round(p * 100) / 100 })) };
+  });
+
+  app.get('/btc/ticks', async (req) => {
+    const q = req.query as Record<string, string | undefined>;
+    const from = q.from ? Number(q.from) : undefined;
+    const to = q.to ? Number(q.to) : undefined;
+    return { prices: getTicks(from, to) };
   });
 
   app.get('/rounds/current', async (req) => {

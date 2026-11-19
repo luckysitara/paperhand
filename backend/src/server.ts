@@ -3,11 +3,14 @@ import { config } from './config.js';
 import { JupiterClient } from './jupiter/client.js';
 import { createPgDb } from './lib/db.js';
 import { migrate } from './migrate.js';
+import { startPriceFeed } from './services/pricefeed.js';
 import { RpcSimulator } from './services/txguard.js';
 
 if (process.env.NODE_ENV === 'production' && config.sessionSecret.startsWith('dev-only')) {
   throw new Error('Set SESSION_SECRET in production.');
 }
+
+startPriceFeed();
 
 const db = createPgDb(config.databaseUrl);
 await migrate(db);

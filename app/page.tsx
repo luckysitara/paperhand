@@ -72,24 +72,11 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
   const color = ASSET_COLORS[asset] ?? "#00d2be";
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const historyRef = useRef<{ t: number; p: number }[]>(chartHistoryCache[asset] ?? []);
-  const lastRealRef = useRef<number | null>(null);
-  const seededRef = useRef(false);
   const rangeRef = useRef<{ lo: number; hi: number } | null>(null);
   const lastSampleRef = useRef(0);
 
   useEffect(() => {
     if (!price || price <= 0) return;
-    lastRealRef.current = price;
-    if (!seededRef.current) {
-      seededRef.current = true;
-      if (historyRef.current.length === 0) {
-        const now = Date.now();
-        for (let i = 20; i >= 1; i--) {
-          const drift = price * 0.0003 * (Math.random() - 0.5);
-          historyRef.current.push({ t: now - i * 1000, p: price + drift });
-        }
-      }
-    }
     const now = Date.now();
     if (now - lastSampleRef.current >= 400) {
       historyRef.current.push({ t: now, p: price });
@@ -131,7 +118,7 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
         ctx.fillStyle = "rgba(255,255,255,0.25)";
         ctx.font = "11px Inter, system-ui, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("Loading...", w / 2, h / 2);
+        ctx.fillText("Waiting for data...", w / 2, h / 2);
         raf = requestAnimationFrame(draw);
         return;
       }
@@ -140,7 +127,8 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       const timeSpan = 20_000;
       const minT = now - timeSpan;
 
-      const prices = pts.map(p => p.p);
+      const visible = pts.filter(p => p.t >= minT);
+      const prices = (visible.length > 1 ? visible : pts).map(p => p.p);
       let targetLo = Math.min(...prices);
       let targetHi = Math.max(...prices);
       if (priceToBeat) {
@@ -148,16 +136,16 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
         targetHi = Math.max(targetHi, priceToBeat);
       }
       const mid = (targetHi + targetLo) / 2;
-      const minRange = mid * 0.0005;
+      const minRange = mid * 0.001;
       const rawRange = targetHi - targetLo;
-      const paddedRange = Math.max(rawRange * 1.4, minRange);
+      const paddedRange = Math.max(rawRange * 1.6, minRange);
       targetLo = mid - paddedRange / 2;
       targetHi = mid + paddedRange / 2;
 
       if (!rangeRef.current) {
         rangeRef.current = { lo: targetLo, hi: targetHi };
       } else {
-        const ease = 0.08;
+        const ease = 0.06;
         rangeRef.current.lo += (targetLo - rangeRef.current.lo) * ease;
         rangeRef.current.hi += (targetHi - rangeRef.current.hi) * ease;
       }
@@ -166,46 +154,15 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       const toX = (t: number) => ((t - minT) / timeSpan) * chartW;
       const toY = (p: number) => topPad + (1 - (p - lo) / (hi - lo)) * chartH;
 
-      const grad = ctx.createLinearGradient(0, topPad, 0, topPad + chartH);
-      grad.addColorStop(0, `rgba(${cr},${cg},${cb},0.18)`);
-      grad.addColorStop(0.7, `rgba(${cr},${cg},${cb},0.04)`);
-      grad.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
-
       const mapped = pts.map(pt => ({ x: toX(pt.t), y: toY(pt.p) }));
 
-      const drawMonotone = (ctx: CanvasRenderingContext2D, points: { x: number; y: number }[]) => {
+      // Jupiter-style step interpolation: horizontal then vertical
+      const drawSteps = (ctx: CanvasRenderingContext2D, points: { x: number; y: number }[]) => {
         if (points.length < 2) return;
         ctx.moveTo(points[0].x, points[0].y);
-        if (points.length === 2) { ctx.lineTo(points[1].x, points[1].y); return; }
-        const n = points.length;
-        const dx: number[] = [];
-        const dy: number[] = [];
-        const m: number[] = [];
-        for (let i = 0; i < n - 1; i++) {
-          dx.push(points[i + 1].x - points[i].x);
-          dy.push(points[i + 1].y - points[i].y);
-          m.push(dy[i] / (dx[i] || 1));
-        }
-        const tangent: number[] = [m[0]];
-        for (let i = 1; i < n - 1; i++) {
-          if (m[i - 1] * m[i] <= 0) tangent.push(0);
-          else tangent.push((m[i - 1] + m[i]) / 2);
-        }
-        tangent.push(m[n - 2]);
-        for (let i = 0; i < n - 1; i++) {
-          if (Math.abs(m[i]) < 1e-12) { tangent[i] = 0; tangent[i + 1] = 0; continue; }
-          const a = tangent[i] / m[i];
-          const b = tangent[i + 1] / m[i];
-          const s = a * a + b * b;
-          if (s > 9) { const t = 3 / Math.sqrt(s); tangent[i] = t * a * m[i]; tangent[i + 1] = t * b * m[i]; }
-        }
-        for (let i = 0; i < n - 1; i++) {
-          const d = dx[i] / 3;
-          ctx.bezierCurveTo(
-            points[i].x + d, points[i].y + tangent[i] * d,
-            points[i + 1].x - d, points[i + 1].y - tangent[i + 1] * d,
-            points[i + 1].x, points[i + 1].y
-          );
+        for (let i = 1; i < points.length; i++) {
+          ctx.lineTo(points[i].x, points[i - 1].y);
+          ctx.lineTo(points[i].x, points[i].y);
         }
       };
 
@@ -213,26 +170,36 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       const lastX = toX(lastPt.t);
       const lastY = toY(lastPt.p);
 
+      // Gradient fill under the line
+      const grad = ctx.createLinearGradient(0, topPad, 0, topPad + chartH);
+      grad.addColorStop(0, `rgba(${cr},${cg},${cb},0.22)`);
+      grad.addColorStop(0.5, `rgba(${cr},${cg},${cb},0.08)`);
+      grad.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+
       ctx.beginPath();
-      drawMonotone(ctx, mapped);
+      drawSteps(ctx, mapped);
       ctx.lineTo(lastX, topPad + chartH);
       ctx.lineTo(mapped[0].x, topPad + chartH);
       ctx.closePath();
       ctx.fillStyle = grad;
       ctx.fill();
 
+      // Dashed price line (Jupiter style)
       ctx.beginPath();
-      drawMonotone(ctx, mapped);
+      drawSteps(ctx, mapped);
+      ctx.setLineDash([4, 3]);
       ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
       ctx.stroke();
+      ctx.setLineDash([]);
 
+      // Price-to-beat horizontal dashed line
       if (priceToBeat) {
         const beatY = toY(priceToBeat);
         ctx.setLineDash([6, 4]);
-        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.5)`;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, beatY);
@@ -241,18 +208,20 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
         ctx.setLineDash([]);
       }
 
+      // Live dot
       ctx.beginPath();
-      ctx.arc(lastX, lastY, 4, 0, Math.PI * 2);
+      ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(lastX, lastY, 7, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.35)`;
-      ctx.lineWidth = 2;
+      ctx.arc(lastX, lastY, 6, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.3)`;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
+      // Horizontal dash from dot to right edge
       ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.3)`;
+      ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.25)`;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(lastX, lastY);
@@ -260,6 +229,7 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       ctx.stroke();
       ctx.setLineDash([]);
 
+      // Y-axis labels
       ctx.fillStyle = "rgba(255,255,255,0.4)";
       ctx.font = "10px Inter, system-ui, sans-serif";
       ctx.textAlign = "left";
@@ -268,6 +238,7 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
         ctx.fillText(`$${fmtPrice(p)}`, chartW + 4, toY(p) + 3);
       }
 
+      // X-axis time labels
       ctx.fillStyle = "rgba(255,255,255,0.3)";
       ctx.textAlign = "center";
       for (let i = 0; i <= 4; i++) {

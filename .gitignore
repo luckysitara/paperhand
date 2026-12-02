@@ -1,52 +1,6 @@
-# Dependencies
-node_modules/
-.pnp
-.pnp.js
-
-# Environment variables & secrets
+node_modules
+.next
 .env
 .env.local
-.env.*.local
-*.env
-
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-
-# Build outputs
-dist/
-build/
-coverage/
 *.tsbuildinfo
-
-# Expo & Mobile
-.expo/
-web-build/
-expo-env.d.ts
-.metro-health-check*
-
-# Android / Gradle
-.gradle/
-android/app/build/
-android/.gradle/
-*.jks
-*.p8
-*.p12
-*.key
-*.mobileprovision
-
-# macOS / OS artifacts
-.DS_Store
-Thumbs.db
-
-# IDEs & editors
-.idea/
-.vscode/
-*.swp
-*.swo
-.claude/
+next-env.d.ts

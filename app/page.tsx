@@ -72,22 +72,21 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
   const color = ASSET_COLORS[asset] ?? "#00d2be";
   const canvasRef = useRef<HTMLCanvasElement>(null);
   if (!chartHistoryCache[asset]) chartHistoryCache[asset] = [];
-  const historyRef = useRef(chartHistoryCache[asset]);
-  historyRef.current = chartHistoryCache[asset];
   const rangeRef = useRef<{ lo: number; hi: number } | null>(null);
-  const lastSampleRef = useRef(0);
+  const lastPriceRef = useRef<number | null>(null);
+
+  if (price && price > 0) lastPriceRef.current = price;
 
   useEffect(() => {
-    if (!price || price <= 0) return;
-    const now = Date.now();
-    if (now - lastSampleRef.current >= 950) {
-      chartHistoryCache[asset].push({ t: now, p: price });
-      lastSampleRef.current = now;
-      const cutoff = now - 65_000;
-      chartHistoryCache[asset] = chartHistoryCache[asset].filter(h => h.t >= cutoff);
-      historyRef.current = chartHistoryCache[asset];
-    }
-  }, [price, asset]);
+    const iv = setInterval(() => {
+      const p = lastPriceRef.current;
+      if (p == null) return;
+      chartHistoryCache[asset].push({ t: Date.now(), p });
+      const cutoff = Date.now() - 65_000;
+      chartHistoryCache[asset] = chartHistoryCache[asset].filter(h => h.t > cutoff);
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [asset]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -109,7 +108,10 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, w, h);
 
-      const pts = historyRef.current;
+      const now = Date.now();
+      const lp = lastPriceRef.current;
+      const stored = chartHistoryCache[asset] ?? [];
+      const pts = lp != null ? [...stored, { t: now, p: lp }] : stored;
       const rightPad = 56;
       const topPad = 10;
       const bottomPad = 20;
@@ -125,7 +127,6 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
         return;
       }
 
-      const now = Date.now();
       const timeSpan = 20_000;
       const minT = now - timeSpan;
 

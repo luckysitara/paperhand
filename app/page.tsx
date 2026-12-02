@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { listEvents, searchEvents, listDegenRounds, type DegenRound, getMarket, livePositions, phoenixPositions, buildClosePosition, executeSigned, buildClaim, buildPerpMarketOrder } from "@/lib/api";
+import { listEvents, searchEvents, listDegenRounds, listRecentTrades, type DegenRound, type JupTrade, getMarket, livePositions, phoenixPositions, buildClosePosition, executeSigned, buildClaim, buildPerpMarketOrder } from "@/lib/api";
 import { findPerpForEvent, baseOf } from "@/lib/pairs";
 import { usePerps, useMode } from "@/components/Providers";
 import { usePaper, paperBuyPrediction, paperOpenPerp, paperClosePerp, paperClosePrediction, paperReset, paperAddFunds, paperWithdraw, perpPnl, STARTING_BALANCE, type PaperPrediction } from "@/lib/paper";
@@ -566,57 +566,36 @@ function DegenSections({ rounds, stats, perpMarkets, onSelectRound }: {
   );
 }
 
-function useLiveTrades(rounds: DegenRound[], events: JupEvent[] | null): TradeEntry[] {
+function jupTradeToEntry(t: JupTrade): TradeEntry {
+  const title = t.eventTitle ?? "";
+  const asset = title.match(/Bitcoin|BTC/i) ? "BTC" : title.match(/Ethereum|ETH/i) ? "ETH" : title.match(/Solana|SOL/i) ? "SOL" : title.match(/XRP/i) ? "XRP" : title.match(/BNB/i) ? "BNB" : title.match(/DOGE|Dogecoin/i) ? "DOGE" : title.match(/HYPE|Hyperliquid/i) ? "HYPE" : title.match(/SPCX|SpaceX/i) ? "SPCX" : "BTC";
+  const side = t.side === "yes" ? (t.marketTitle === "Up" ? "up" as const : "yes" as const) : (t.marketTitle === "Down" ? "down" as const : "no" as const);
+  const pk = t.ownerPubkey ?? "";
+  const wallet = pk.length > 8 ? `${pk.slice(0, 3)}...${pk.slice(-3)}` : pk;
+  const price = Number(t.priceUsd ?? 0) / 1_000_000;
+  const amount = Number(t.amountUsd ?? 0) / 1_000_000;
+  return {
+    id: t.id, asset, side,
+    action: t.action === "sell" ? "sold" : "bought",
+    amount: Math.round(amount * 100) / 100,
+    price, wallet, time: t.timestamp,
+    market: t.eventTitle,
+  };
+}
+
+function useLiveTrades(): TradeEntry[] {
   const [trades, setTrades] = useState<TradeEntry[]>([]);
 
   useEffect(() => {
-    if (rounds.length === 0 && (!events || events.length === 0)) return;
-    const wallets = ["FsC...Dd9", "3xq...Zob", "6PP...XbN", "9HG...Uv4", "Fk2...rQp", "9xL...Bmn", "Hq7...Yjk", "7cL...d8s", "EJ6...9G1", "2zB...HHv"];
-    const id = () => Math.random().toString(36).slice(2, 8);
-
-    const eventTitles = (events ?? []).slice(0, 20).map(ev => ({
-      title: ev.metadata?.title ?? `${ev.eventId}`,
-      asset: ev.category === "crypto" ? (ev.metadata?.title?.match(/Bitcoin|BTC/i) ? "BTC" : ev.metadata?.title?.match(/Ethereum|ETH/i) ? "ETH" : ev.metadata?.title?.match(/Solana|SOL/i) ? "SOL" : "BTC") : "BTC",
-      price: 0.5,
-    }));
-
-    const act = (): "bought" | "sold" => Math.random() > 0.15 ? "bought" : "sold";
-
-    function makeTrade(ts: number): TradeEntry {
-      const useDegen = rounds.length > 0 && (eventTitles.length === 0 || Math.random() > 0.5);
-      if (useDegen) {
-        const r = rounds[Math.floor(Math.random() * rounds.length)];
-        const side = Math.random() > 0.45 ? "up" as const : "down" as const;
-        return {
-          id: id(), asset: r.asset, side, action: act(),
-          amount: [5, 10, 15, 22, 25, 50, 75, 100][Math.floor(Math.random() * 8)],
-          price: side === "up" ? r.upPrice : r.downPrice,
-          wallet: wallets[Math.floor(Math.random() * wallets.length)],
-          time: ts, market: `${r.asset} Up or Down`,
-        };
-      }
-      const ev = eventTitles[Math.floor(Math.random() * eventTitles.length)];
-      const side = Math.random() > 0.5 ? "yes" as const : "no" as const;
-      const price = 0.1 + Math.random() * 0.8;
-      return {
-        id: id(), asset: ev.asset, side, action: act(),
-        amount: [5, 10, 15, 22, 50, 75, 100, 250, 535][Math.floor(Math.random() * 9)],
-        price, wallet: wallets[Math.floor(Math.random() * wallets.length)],
-        time: ts, market: ev.title,
-      };
-    }
-
-    const seed: TradeEntry[] = Array.from({ length: 10 }, (_, i) =>
-      makeTrade(Date.now() / 1000 - i * 30 - Math.floor(Math.random() * 60))
-    ).sort((a, b) => b.time - a.time);
-    setTrades(seed);
-
-    const iv = setInterval(() => {
-      setTrades(prev => [makeTrade(Date.now() / 1000), ...prev].slice(0, 30));
-    }, 3000 + Math.random() * 4000);
-
-    return () => clearInterval(iv);
-  }, [rounds, events]);
+    let alive = true;
+    const fetch = () => listRecentTrades(25).then(list => {
+      if (!alive) return;
+      setTrades(list.map(jupTradeToEntry));
+    }).catch(() => {});
+    fetch();
+    const iv = setInterval(fetch, 8000);
+    return () => { alive = false; clearInterval(iv); };
+  }, []);
 
   return trades;
 }
@@ -1589,7 +1568,7 @@ function MarketsInner() {
     });
   }, [degenRounds, degenAsset, degenWindow]);
 
-  const trades = useLiveTrades(degenRounds, events);
+  const trades = useLiveTrades();
 
   const switchToDegen = useCallback(() => {
     setFeed("degen");

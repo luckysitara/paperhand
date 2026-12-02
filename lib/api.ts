@@ -161,6 +161,27 @@ export async function listDegenRounds(): Promise<DegenRound[]> {
   return parseDegenEvents(upDown);
 }
 
+export interface JupTrade {
+  id: string;
+  ownerPubkey: string;
+  marketId: string;
+  message: string;
+  timestamp: number;
+  action: string;
+  side: string;
+  eventTitle: string;
+  marketTitle: string;
+  amountUsd: string;
+  priceUsd: string;
+  eventImageUrl?: string;
+  eventId: string;
+}
+
+export async function listRecentTrades(limit = 20): Promise<JupTrade[]> {
+  const res = await req<{ data: JupTrade[] }>(`/api/jup/trades?limit=${limit}`).catch(() => ({ data: [] }));
+  return res.data ?? [];
+}
+
 export interface CreateOrderResponse {
   transaction: string;
   externalOrderId: string;

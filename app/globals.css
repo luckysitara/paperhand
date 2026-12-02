@@ -238,7 +238,7 @@ body:has(.markets-layout) .footer { display: none; }
 .dd-left { display: flex; flex-direction: column; gap: 12px; }
 .degen-detail-header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .dd-header-text { min-width: 0; }
-.degen-detail-title { font-size: 18px; font-weight: 700; margin: 0; }
+.degen-detail-title { font-size: 18px; font-weight: 700; margin: 0; text-transform: none; letter-spacing: 0; }
 .degen-detail-sub { font-size: 12px; color: var(--muted); }
 .degen-detail-live-badge { display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--red); border: 1px solid rgba(242,95,92,0.2); margin-left: auto; }
 .dd-price-row { display: flex; align-items: flex-end; gap: 20px; flex-wrap: wrap; }

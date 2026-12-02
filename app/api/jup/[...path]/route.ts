@@ -19,6 +19,7 @@ const ALLOWED: Array<{ method: string; pattern: RegExp }> = [
   { method: "GET", pattern: /^orders\/status\/[^/]+$/ },
   { method: "GET", pattern: /^positions$/ },
   { method: "GET", pattern: /^history$/ },
+  { method: "GET", pattern: /^trades$/ },
   { method: "POST", pattern: /^orders$/ },
   { method: "POST", pattern: /^execute$/ },
   { method: "DELETE", pattern: /^positions\/[^/]+$/ },

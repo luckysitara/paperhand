@@ -84,17 +84,17 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       seededRef.current = true;
       if (historyRef.current.length === 0) {
         const now = Date.now();
-        for (let i = 30; i >= 1; i--) {
+        for (let i = 20; i >= 1; i--) {
           const drift = price * 0.0003 * (Math.random() - 0.5);
           historyRef.current.push({ t: now - i * 1000, p: price + drift });
         }
       }
     }
     const now = Date.now();
-    if (now - lastSampleRef.current >= 900) {
+    if (now - lastSampleRef.current >= 400) {
       historyRef.current.push({ t: now, p: price });
       lastSampleRef.current = now;
-      const cutoff = now - 35_000;
+      const cutoff = now - 25_000;
       historyRef.current = historyRef.current.filter(h => h.t >= cutoff);
       chartHistoryCache[asset] = historyRef.current;
     }
@@ -137,7 +137,7 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       }
 
       const now = Date.now();
-      const timeSpan = 30_000;
+      const timeSpan = 20_000;
       const minT = now - timeSpan;
 
       const prices = pts.map(p => p.p);

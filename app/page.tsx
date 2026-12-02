@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { listEvents, searchEvents, listDegenRounds, listRecentTrades, type DegenRound, type JupTrade, getMarket, livePositions, phoenixPositions, buildClosePosition, executeSigned, buildClaim, buildPerpMarketOrder } from "@/lib/api";
+import { listEvents, searchEvents, listDegenRounds, type DegenRound, getMarket, livePositions, phoenixPositions, buildClosePosition, executeSigned, buildClaim, buildPerpMarketOrder } from "@/lib/api";
 import { findPerpForEvent, baseOf } from "@/lib/pairs";
 import { usePerps, useMode } from "@/components/Providers";
 import { usePaper, paperBuyPrediction, paperOpenPerp, paperClosePerp, paperClosePrediction, paperReset, paperAddFunds, paperWithdraw, perpPnl, STARTING_BALANCE, type PaperPrediction } from "@/lib/paper";
@@ -15,6 +15,7 @@ import type { JupMarket, JupPosition, PhoenixPosition } from "@/lib/types";
 import { useWatchlist, toggleWatch, removeWatch } from "@/lib/watchlist";
 import Sparkline from "@/components/Sparkline";
 import TokenIcon from "@/components/TokenIcon";
+import { usePythPrices, useOpenPrices } from "@/lib/pyth";
 import type { Category, JupEvent, PhoenixMarket, PhoenixStats } from "@/lib/types";
 
 const TVChart = dynamic(() => import("@/components/TVChart"), { ssr: false });
@@ -34,6 +35,7 @@ interface TradeEntry {
   wallet: string;
   time: number;
   market: string;
+  imageUrl?: string;
 }
 
 function DegenCountdown({ to }: { to: number }) {
@@ -74,8 +76,10 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
   if (!chartHistoryCache[asset]) chartHistoryCache[asset] = [];
   const rangeRef = useRef<{ lo: number; hi: number } | null>(null);
   const lastPriceRef = useRef<number | null>(null);
+  const beatRef = useRef<number | null>(null);
 
   if (price && price > 0) lastPriceRef.current = price;
+  beatRef.current = priceToBeat ?? null;
 
   useEffect(() => {
     const iv = setInterval(() => {
@@ -103,10 +107,13 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       if (w === 0 || h === 0) { raf = requestAnimationFrame(draw); return; }
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
-      ctx.scale(dpr, dpr);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
+      const priceToBeat = beatRef.current;
 
       const now = Date.now();
       const lp = lastPriceRef.current;
@@ -296,18 +303,20 @@ function DegenRoundCard({ round, currentPrice, priceToBeat, onClick }: {
           <span className={`jup-window-badge w${round.window}`}>{round.window}m</span>
         </div>
       </div>
-      {currentPrice && priceToBeat ? (
+      {currentPrice ? (
         <div className="drc-prices">
           <div className="drc-price-col">
-            <span className="drc-label">Price to beat</span>
-            <span className="drc-val">{fmtPrice(priceToBeat)}</span>
+            <span className="drc-label" title="Pyth price when this round opened. The market settles on Chainlink, which can differ by a few cents.">Price to beat ⓘ</span>
+            <span className="drc-val">{priceToBeat ? fmtPrice(priceToBeat) : "—"}</span>
           </div>
           <div className="drc-price-col right">
             <span className="drc-label">
               Current price
-              <span className={`jup-diff ${isUp ? "pos" : "neg"}`}>
-                {" "}{isUp ? "▲" : "▼"} ${Math.abs(diff!).toFixed(diff! > 100 ? 2 : 4)}
-              </span>
+              {diff !== null && (
+                <span className={`jup-diff ${isUp ? "pos" : "neg"}`}>
+                  {" "}{isUp ? "▲" : "▼"} ${Math.abs(diff).toFixed(Math.abs(diff) >= 1 ? 2 : 4)}
+                </span>
+              )}
             </span>
             <span className="drc-val current" style={{ color: ASSET_COLORS[round.asset] ?? "var(--text)" }}>{fmtPrice(currentPrice)}</span>
           </div>
@@ -349,21 +358,22 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const paper = usePaper();
 
+  const detailAssets = useMemo(() => [round.asset], [round.asset]);
+  const pyth = usePythPrices(detailAssets);
+  const detailRounds = useMemo(() => [round], [round]);
+  const openPricesDetail = useOpenPrices(detailRounds);
+
   const price = useMemo(() => {
+    if (pyth[round.asset]) return pyth[round.asset];
     for (const pm of perpMarkets) {
       const base = baseOf(pm.symbol);
       const s = stats[pm.symbol];
       if (base === round.asset && s) return s.oracle_price ?? s.mark_price ?? null;
     }
     return null;
-  }, [perpMarkets, stats, round.asset]);
+  }, [perpMarkets, stats, round.asset, pyth]);
 
-  const priceToBeat = useMemo(() => {
-    if (!price) return null;
-    const jitter = round.window === 5 ? 0.0004 : 0.001;
-    return price * (1 + (Math.random() > 0.5 ? 1 : -1) * jitter * Math.random());
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [round.roundId]);
+  const priceToBeat = openPricesDetail[round.roundId] ?? null;
 
   const diff = price && priceToBeat ? price - priceToBeat : null;
   const isUp = diff !== null ? diff >= 0 : null;
@@ -410,7 +420,7 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
 
           <div className="dd-price-row">
             <div>
-              <span className="drc-label">Price to beat</span>
+              <span className="drc-label" title="Pyth price when this round opened. The market settles on Chainlink, which can differ by a few cents.">Price to beat ⓘ</span>
               <span className="drc-val">{priceToBeat ? fmtPrice(priceToBeat) : "—"}</span>
             </div>
             <div style={{ textAlign: "right" }}>
@@ -499,7 +509,9 @@ function DegenSections({ rounds, stats, perpMarkets, onSelectRound }: {
   perpMarkets: { symbol: string }[];
   onSelectRound?: (round: DegenRound) => void;
 }) {
-  const openPrices = useRef<Record<string, number>>({});
+  const roundAssets = useMemo(() => [...new Set(rounds.map(r => r.asset))], [rounds]);
+  const pyth = usePythPrices(roundAssets);
+  const openPrices = useOpenPrices(rounds);
 
   const assetPriceMap = useMemo(() => {
     const m: Record<string, number> = {};
@@ -508,17 +520,9 @@ function DegenSections({ rounds, stats, perpMarkets, onSelectRound }: {
       const s = stats[pm.symbol];
       if (s) m[base] = s.oracle_price ?? s.mark_price;
     }
+    for (const [a, p] of Object.entries(pyth)) m[a] = p;
     return m;
-  }, [perpMarkets, stats]);
-
-  for (const r of rounds) {
-    const currentPrice = assetPriceMap[r.asset];
-    if (currentPrice && !openPrices.current[r.roundId]) {
-      const jitter = r.window === 5 ? 0.0004 : 0.001;
-      const dir = Math.random() > 0.5 ? 1 : -1;
-      openPrices.current[r.roundId] = currentPrice * (1 + dir * jitter * Math.random());
-    }
-  }
+  }, [perpMarkets, stats, pyth]);
 
   const assets = useMemo(() => {
     const seen = new Set<string>();
@@ -551,11 +555,11 @@ function DegenSections({ rounds, stats, perpMarkets, onSelectRound }: {
             </div>
             <div className="degen-asset-row">
               <div className="degen-chart-col">
-                <LiveChart asset={asset} price={price} priceToBeat={r5 ? (openPrices.current[r5.roundId] ?? null) : r15 ? (openPrices.current[r15.roundId] ?? null) : null} />
+                <LiveChart asset={asset} price={price} priceToBeat={r5 ? (openPrices[r5.roundId] ?? null) : r15 ? (openPrices[r15.roundId] ?? null) : null} />
               </div>
               <div className="degen-cards-col">
-                {r5 && <DegenRoundCard round={r5} currentPrice={price} priceToBeat={openPrices.current[r5.roundId] ?? null} onClick={onSelectRound ? () => onSelectRound(r5) : undefined} />}
-                {r15 && <DegenRoundCard round={r15} currentPrice={price} priceToBeat={openPrices.current[r15.roundId] ?? null} onClick={onSelectRound ? () => onSelectRound(r15) : undefined} />}
+                {r5 && <DegenRoundCard round={r5} currentPrice={price} priceToBeat={openPrices[r5.roundId] ?? null} onClick={onSelectRound ? () => onSelectRound(r5) : undefined} />}
+                {r15 && <DegenRoundCard round={r15} currentPrice={price} priceToBeat={openPrices[r15.roundId] ?? null} onClick={onSelectRound ? () => onSelectRound(r15) : undefined} />}
                 {!r5 && !r15 && <div className="muted" style={{ padding: 16 }}>No rounds for {asset}</div>}
               </div>
             </div>
@@ -566,38 +570,56 @@ function DegenSections({ rounds, stats, perpMarkets, onSelectRound }: {
   );
 }
 
-function jupTradeToEntry(t: JupTrade): TradeEntry {
-  const title = t.eventTitle ?? "";
-  const asset = title.match(/Bitcoin|BTC/i) ? "BTC" : title.match(/Ethereum|ETH/i) ? "ETH" : title.match(/Solana|SOL/i) ? "SOL" : title.match(/XRP/i) ? "XRP" : title.match(/BNB/i) ? "BNB" : title.match(/DOGE|Dogecoin/i) ? "DOGE" : title.match(/HYPE|Hyperliquid/i) ? "HYPE" : title.match(/SPCX|SpaceX/i) ? "SPCX" : "BTC";
-  const side = t.side === "yes" ? (t.marketTitle === "Up" ? "up" as const : "yes" as const) : (t.marketTitle === "Down" ? "down" as const : "no" as const);
-  const pk = t.ownerPubkey ?? "";
-  const wallet = pk.length > 8 ? `${pk.slice(0, 3)}...${pk.slice(-3)}` : pk;
-  const price = Number(t.priceUsd ?? 0) / 1_000_000;
-  const amount = Number(t.amountUsd ?? 0) / 1_000_000;
-  return {
-    id: t.id, asset, side,
-    action: t.action === "sell" ? "sold" : "bought",
-    amount: Math.round(amount * 100) / 100,
-    price, wallet, time: t.timestamp,
-    market: t.eventTitle,
-  };
-}
-
 function useLiveTrades(): TradeEntry[] {
   const [trades, setTrades] = useState<TradeEntry[]>([]);
 
   useEffect(() => {
     let alive = true;
-    const fetch = () => listRecentTrades(25).then(list => {
-      if (!alive) return;
-      setTrades(list.map(jupTradeToEntry));
-    }).catch(() => {});
-    fetch();
-    const iv = setInterval(fetch, 8000);
+    const load = () =>
+      fetch("/api/jup/trades", { cache: "no-store" })
+        .then(r => (r.ok ? r.json() : null))
+        .then((body: { data?: JupTrade[] } | null) => {
+          if (!alive || !body?.data) return;
+          setTrades(body.data.slice(0, 30).map(toTradeEntry));
+        })
+        .catch(() => {});
+    load();
+    const iv = setInterval(load, 5000);
     return () => { alive = false; clearInterval(iv); };
   }, []);
 
   return trades;
+}
+
+interface JupTrade {
+  id: string; ownerPubkey: string; marketId: string; timestamp: number;
+  action: "buy" | "sell"; side: "yes" | "no";
+  eventTitle: string; marketTitle: string; amountUsd: string; priceUsd: string; eventImageUrl?: string;
+}
+
+function toTradeEntry(t: JupTrade): TradeEntry {
+  let price = Number(t.priceUsd);
+  let amountUsd = Number(t.amountUsd);
+  if (price > 1) { price /= 1_000_000; amountUsd /= 1_000_000; }
+  const mt = (t.marketTitle ?? "").trim().toLowerCase();
+  const side: TradeEntry["side"] =
+    mt === "up" ? (t.side === "yes" ? "up" : "down")
+    : mt === "down" ? (t.side === "yes" ? "down" : "up")
+    : t.side;
+  const ts = t.timestamp > 1e12 ? t.timestamp / 1000 : t.timestamp;
+  const w = t.ownerPubkey ?? "";
+  return {
+    id: t.id,
+    asset: "",
+    side,
+    action: t.action === "sell" ? "sold" : "bought",
+    amount: price > 0 ? amountUsd / price : 0,
+    price,
+    wallet: w.length > 8 ? `${w.slice(0, 3)}...${w.slice(-3)}` : w,
+    time: ts,
+    market: t.eventTitle && t.marketTitle && !["up", "down", "yes", "no"].includes(mt) ? `${t.eventTitle} · ${t.marketTitle}` : t.eventTitle,
+    imageUrl: t.eventImageUrl,
+  };
 }
 
 function PerpsView({
@@ -1914,7 +1936,9 @@ function MarketsInner() {
               return (
                 <div key={t.id} className="trade-row">
                   <div className="trade-row-icon">
-                    <TokenIcon symbol={t.asset} title={t.asset} size={28} className="trade-icon-sq" />
+                    {t.imageUrl
+                      ? <img src={t.imageUrl} alt="" className="trade-icon-sq" style={{ width: 28, height: 28, borderRadius: 6, objectFit: "cover" }} />
+                      : <TokenIcon symbol={t.asset || undefined} title={t.market} size={28} className="trade-icon-sq" />}
                   </div>
                   <div className="trade-row-body">
                     <div className="trade-row-market">{t.market}</div>

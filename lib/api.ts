@@ -97,12 +97,13 @@ function parseDegenEvents(events: JupEvent[]): DegenRound[] {
     if (!downMarket) downMarket = markets.find((m) => m.title === "Down");
     if (!upMarket || !downMarket) return null;
 
-    const openTime = upMarket.openTime ?? 0;
+    const listedTime = upMarket.openTime ?? 0;
     const closeTime = upMarket.closeTime ?? 0;
     const now = Date.now() / 1000;
 
     const tags = ev.tags ?? [];
-    const windowMin = tags.includes("5m") ? 5 : tags.includes("15m") ? 15 : Math.round((closeTime - openTime) / 60);
+    const windowMin = tags.includes("5m") ? 5 : tags.includes("15m") ? 15 : Math.round((closeTime - listedTime) / 60);
+    const openTime = closeTime && (windowMin === 5 || windowMin === 15) ? closeTime - windowMin * 60 : listedTime;
 
     let status: "live" | "upcoming" | "settled" = "upcoming";
     if (upMarket.result) status = "settled";
@@ -159,27 +160,6 @@ export async function listDegenRounds(): Promise<DegenRound[]> {
     return title.includes("Up/Down") || title.includes("Up or Down");
   });
   return parseDegenEvents(upDown);
-}
-
-export interface JupTrade {
-  id: string;
-  ownerPubkey: string;
-  marketId: string;
-  message: string;
-  timestamp: number;
-  action: string;
-  side: string;
-  eventTitle: string;
-  marketTitle: string;
-  amountUsd: string;
-  priceUsd: string;
-  eventImageUrl?: string;
-  eventId: string;
-}
-
-export async function listRecentTrades(limit = 20): Promise<JupTrade[]> {
-  const res = await req<{ data: JupTrade[] }>(`/api/jup/trades?limit=${limit}`).catch(() => ({ data: [] }));
-  return res.data ?? [];
 }
 
 export interface CreateOrderResponse {

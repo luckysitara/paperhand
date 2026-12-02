@@ -71,19 +71,21 @@ const chartHistoryCache: Record<string, { t: number; p: number }[]> = {};
 function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number | null; priceToBeat?: number | null }) {
   const color = ASSET_COLORS[asset] ?? "#00d2be";
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const historyRef = useRef<{ t: number; p: number }[]>(chartHistoryCache[asset] ?? []);
+  if (!chartHistoryCache[asset]) chartHistoryCache[asset] = [];
+  const historyRef = useRef(chartHistoryCache[asset]);
+  historyRef.current = chartHistoryCache[asset];
   const rangeRef = useRef<{ lo: number; hi: number } | null>(null);
   const lastSampleRef = useRef(0);
 
   useEffect(() => {
     if (!price || price <= 0) return;
     const now = Date.now();
-    if (now - lastSampleRef.current >= 400) {
-      historyRef.current.push({ t: now, p: price });
+    if (now - lastSampleRef.current >= 950) {
+      chartHistoryCache[asset].push({ t: now, p: price });
       lastSampleRef.current = now;
-      const cutoff = now - 25_000;
-      historyRef.current = historyRef.current.filter(h => h.t >= cutoff);
-      chartHistoryCache[asset] = historyRef.current;
+      const cutoff = now - 65_000;
+      chartHistoryCache[asset] = chartHistoryCache[asset].filter(h => h.t >= cutoff);
+      historyRef.current = chartHistoryCache[asset];
     }
   }, [price, asset]);
 
@@ -156,13 +158,29 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
 
       const mapped = pts.map(pt => ({ x: toX(pt.t), y: toY(pt.p) }));
 
-      // Jupiter-style step interpolation: horizontal then vertical
-      const drawSteps = (ctx: CanvasRenderingContext2D, points: { x: number; y: number }[]) => {
+      // MonotoneX (Fritsch-Carlson) — solid line, no overshoot
+      const drawMonotone = (ctx: CanvasRenderingContext2D, points: { x: number; y: number }[]) => {
         if (points.length < 2) return;
         ctx.moveTo(points[0].x, points[0].y);
-        for (let i = 1; i < points.length; i++) {
-          ctx.lineTo(points[i].x, points[i - 1].y);
-          ctx.lineTo(points[i].x, points[i].y);
+        if (points.length === 2) { ctx.lineTo(points[1].x, points[1].y); return; }
+        const n = points.length;
+        const dx: number[] = [], dy: number[] = [], m: number[] = [];
+        for (let i = 0; i < n - 1; i++) {
+          dx.push(points[i + 1].x - points[i].x);
+          dy.push(points[i + 1].y - points[i].y);
+          m.push(dy[i] / (dx[i] || 1));
+        }
+        const tg: number[] = [m[0]];
+        for (let i = 1; i < n - 1; i++) tg.push(m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2);
+        tg.push(m[n - 2]);
+        for (let i = 0; i < n - 1; i++) {
+          if (Math.abs(m[i]) < 1e-12) { tg[i] = 0; tg[i + 1] = 0; continue; }
+          const a = tg[i] / m[i], b = tg[i + 1] / m[i], s = a * a + b * b;
+          if (s > 9) { const f = 3 / Math.sqrt(s); tg[i] = f * a * m[i]; tg[i + 1] = f * b * m[i]; }
+        }
+        for (let i = 0; i < n - 1; i++) {
+          const d = dx[i] / 3;
+          ctx.bezierCurveTo(points[i].x + d, points[i].y + tg[i] * d, points[i + 1].x - d, points[i + 1].y - tg[i + 1] * d, points[i + 1].x, points[i + 1].y);
         }
       };
 
@@ -170,32 +188,29 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       const lastX = toX(lastPt.t);
       const lastY = toY(lastPt.p);
 
-      // Gradient fill under the line
+      // Gradient fill
       const grad = ctx.createLinearGradient(0, topPad, 0, topPad + chartH);
-      grad.addColorStop(0, `rgba(${cr},${cg},${cb},0.22)`);
-      grad.addColorStop(0.5, `rgba(${cr},${cg},${cb},0.08)`);
+      grad.addColorStop(0, `rgba(${cr},${cg},${cb},0.20)`);
+      grad.addColorStop(0.6, `rgba(${cr},${cg},${cb},0.06)`);
       grad.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
-
       ctx.beginPath();
-      drawSteps(ctx, mapped);
+      drawMonotone(ctx, mapped);
       ctx.lineTo(lastX, topPad + chartH);
       ctx.lineTo(mapped[0].x, topPad + chartH);
       ctx.closePath();
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Dashed price line (Jupiter style)
+      // Solid price line
       ctx.beginPath();
-      drawSteps(ctx, mapped);
-      ctx.setLineDash([4, 3]);
+      drawMonotone(ctx, mapped);
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
       ctx.stroke();
-      ctx.setLineDash([]);
 
-      // Price-to-beat horizontal dashed line
+      // Price-to-beat: dashed horizontal line
       if (priceToBeat) {
         const beatY = toY(priceToBeat);
         ctx.setLineDash([6, 4]);
@@ -219,7 +234,7 @@ function LiveChart({ asset, price, priceToBeat }: { asset: string; price: number
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Horizontal dash from dot to right edge
+      // Horizontal dash from dot to y-axis label
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.25)`;
       ctx.lineWidth = 1;
@@ -293,7 +308,7 @@ function DegenRoundCard({ round, currentPrice, priceToBeat, onClick }: {
                 {" "}{isUp ? "▲" : "▼"} ${Math.abs(diff!).toFixed(diff! > 100 ? 2 : 4)}
               </span>
             </span>
-            <span className={`drc-val current ${isUp ? "pos" : "neg"}`}>{fmtPrice(currentPrice)}</span>
+            <span className="drc-val current" style={{ color: ASSET_COLORS[round.asset] ?? "var(--text)" }}>{fmtPrice(currentPrice)}</span>
           </div>
         </div>
       ) : null}
@@ -325,7 +340,7 @@ function DegenDetailCountdown({ to }: { to: number }) {
 
 function DegenDetail({ round, stats, perpMarkets, onBack }: {
   round: DegenRound;
-  stats: Record<string, { mark_price: number; prev_day_mark_price: number }>;
+  stats: Record<string, { mark_price: number; oracle_price?: number; prev_day_mark_price: number }>;
   perpMarkets: { symbol: string }[];
   onBack: () => void;
 }) {
@@ -337,7 +352,7 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
     for (const pm of perpMarkets) {
       const base = baseOf(pm.symbol);
       const s = stats[pm.symbol];
-      if (base === round.asset && s?.mark_price) return s.mark_price;
+      if (base === round.asset && s) return s.oracle_price ?? s.mark_price ?? null;
     }
     return null;
   }, [perpMarkets, stats, round.asset]);
@@ -406,7 +421,7 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
                   </span>
                 )}
               </span>
-              <span className={`drc-val current ${isUp ? "pos" : isUp === false ? "neg" : ""}`}>
+              <span className="drc-val current" style={{ color: ASSET_COLORS[round.asset] ?? "var(--text)" }}>
                 {price ? fmtPrice(price) : "—"}
               </span>
             </div>
@@ -479,7 +494,7 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
 
 function DegenSections({ rounds, stats, perpMarkets, onSelectRound }: {
   rounds: DegenRound[];
-  stats: Record<string, { mark_price: number; prev_day_mark_price: number }>;
+  stats: Record<string, { mark_price: number; oracle_price?: number; prev_day_mark_price: number }>;
   perpMarkets: { symbol: string }[];
   onSelectRound?: (round: DegenRound) => void;
 }) {
@@ -490,7 +505,7 @@ function DegenSections({ rounds, stats, perpMarkets, onSelectRound }: {
     for (const pm of perpMarkets) {
       const base = baseOf(pm.symbol);
       const s = stats[pm.symbol];
-      if (s?.mark_price) m[base] = s.mark_price;
+      if (s) m[base] = s.oracle_price ?? s.mark_price;
     }
     return m;
   }, [perpMarkets, stats]);

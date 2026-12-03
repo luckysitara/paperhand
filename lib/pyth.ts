@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 type Quote = { price: number; publishTime: number };
 
-export function usePythPrices(assets: string[], intervalMs = 1000): Record<string, number> {
+export function usePythPrices(assets: string[], intervalMs = 3000): Record<string, number> {
   const key = useMemo(() => [...new Set(assets)].sort().join(","), [assets]);
   const [prices, setPrices] = useState<Record<string, number>>({});
 

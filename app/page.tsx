@@ -45,6 +45,7 @@ function DegenCountdown({ to }: { to: number }) {
     return () => clearInterval(iv);
   }, []);
   const left = Math.max(0, to - now);
+  if (left <= 0) return <span className="degen-cd" style={{ color: "var(--muted)" }}>Ended</span>;
   const m = Math.floor(left / 60);
   const s = Math.floor(left % 60);
   return <span className={`degen-cd ${left < 30 ? "urgent" : ""}`}>{m}:{s.toString().padStart(2, "0")}</span>;
@@ -286,13 +287,20 @@ function DegenRoundCard({ round, currentPrice, priceToBeat, onClick }: {
   priceToBeat: number | null;
   onClick?: () => void;
 }) {
+  const [now, setNow] = useState(Date.now() / 1000);
+  useEffect(() => {
+    const iv = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(iv);
+  }, []);
+  const expired = now >= round.closeTime;
   const diff = currentPrice && priceToBeat ? currentPrice - priceToBeat : null;
   const isUp = diff !== null ? diff >= 0 : null;
   const upPct = Math.round(round.upPrice * 100);
   const downPct = Math.round(round.downPrice * 100);
+  const noLiquidity = (upPct === 100 && downPct === 0) || (upPct === 0 && downPct === 100);
 
   return (
-    <div className="degen-round-card" onClick={onClick} style={onClick ? { cursor: "pointer" } : undefined}>
+    <div className={`degen-round-card ${expired ? "degen-round-expired" : ""}`} onClick={onClick} style={onClick ? { cursor: "pointer" } : undefined}>
       <div className="drc-head">
         <div className="drc-head-left">
           <TokenIcon symbol={round.asset} size={28} />
@@ -303,10 +311,19 @@ function DegenRoundCard({ round, currentPrice, priceToBeat, onClick }: {
           <span className={`jup-window-badge w${round.window}`}>{round.window}m</span>
         </div>
       </div>
-      {currentPrice ? (
+      {expired && diff !== null ? (
+        <div className="dd-result-card">
+          <span className={`dd-result-outcome ${isUp ? "up" : "down"}`}>
+            Outcome: {isUp ? "▲ Up" : "▼ Down"}
+          </span>
+          <span className="dd-result-label">
+            Final: ${currentPrice ? fmtPrice(currentPrice) : "—"} (beat: ${priceToBeat ? fmtPrice(priceToBeat) : "—"})
+          </span>
+        </div>
+      ) : currentPrice ? (
         <div className="drc-prices">
           <div className="drc-price-col">
-            <span className="drc-label" title="Pyth price when this round opened. The market settles on Chainlink, which can differ by a few cents.">Price to beat ⓘ</span>
+            <span className="drc-label" title="Pyth price when this round opened">Price to beat ⓘ</span>
             <span className="drc-val">{priceToBeat ? fmtPrice(priceToBeat) : "—"}</span>
           </div>
           <div className="drc-price-col right">
@@ -323,8 +340,14 @@ function DegenRoundCard({ round, currentPrice, priceToBeat, onClick }: {
         </div>
       ) : null}
       <div className="drc-actions">
-        <button className="jup-btn up">Up {upPct}¢</button>
-        <button className="jup-btn down">Down {downPct}¢</button>
+        {noLiquidity && !expired ? (
+          <span className="dd-no-liq" style={{ gridColumn: "1 / -1", textAlign: "center" }}>No liquidity</span>
+        ) : (
+          <>
+            <button className="jup-btn up" disabled={expired}>Up {upPct}¢</button>
+            <button className="jup-btn down" disabled={expired}>Down {downPct}¢</button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -375,6 +398,13 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
 
   const priceToBeat = openPricesDetail[round.roundId] ?? null;
 
+  const [now, setNow] = useState(Date.now() / 1000);
+  useEffect(() => {
+    const iv = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(iv);
+  }, []);
+  const expired = now >= round.closeTime;
+
   const diff = price && priceToBeat ? price - priceToBeat : null;
   const isUp = diff !== null ? diff >= 0 : null;
   const openDate = new Date(round.openTime * 1000);
@@ -382,6 +412,7 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
   const fmt12 = (d: Date) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
   const upPct = Math.round(round.upPrice * 100);
   const downPct = Math.round(round.downPrice * 100);
+  const noLiquidity = (upPct === 100 && downPct === 0) || (upPct === 0 && downPct === 100);
   const amt = typeof betAmount === "number" ? betAmount : 0;
 
   const placeBet = (side: "up" | "down") => {
@@ -415,7 +446,11 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
               </span>
             </div>
             <span className={`jup-window-badge w${round.window}`}>{round.window}m</span>
-            <span className="degen-detail-live-badge"><span className="srt-live-dot" /> Live</span>
+            {expired ? (
+              <span className="dd-expired-badge">Ended</span>
+            ) : (
+              <span className="degen-detail-live-badge"><span className="srt-live-dot" /> Live</span>
+            )}
           </div>
 
           <div className="dd-price-row">
@@ -443,10 +478,25 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
             <LiveChart asset={round.asset} price={price} priceToBeat={priceToBeat} />
           </div>
 
-          <div className="degen-detail-actions">
-            <button className="jup-btn up large" onClick={() => placeBet("up")}>Up {upPct}¢</button>
-            <button className="jup-btn down large" onClick={() => placeBet("down")}>Down {downPct}¢</button>
-          </div>
+          {expired && diff !== null ? (
+            <div className="dd-result-card">
+              <span className={`dd-result-outcome ${isUp ? "up" : "down"}`}>
+                Outcome: {isUp ? "▲ Up" : "▼ Down"}
+              </span>
+              <span className="dd-result-label">
+                Final: ${price ? fmtPrice(price) : "—"} vs beat: ${priceToBeat ? fmtPrice(priceToBeat) : "—"}
+              </span>
+            </div>
+          ) : noLiquidity ? (
+            <div className="dd-result-card">
+              <span className="dd-result-label">No liquidity — spread unavailable</span>
+            </div>
+          ) : (
+            <div className="degen-detail-actions">
+              <button className="jup-btn up large" onClick={() => placeBet("up")} disabled={expired}>Up {upPct}¢</button>
+              <button className="jup-btn down large" onClick={() => placeBet("down")} disabled={expired}>Down {downPct}¢</button>
+            </div>
+          )}
         </div>
 
         {/* RIGHT: trade panel (Jupiter-style) */}
@@ -487,8 +537,8 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
             <span>{upPct}¢</span>
           </div>
 
-          <button className="dd-panel-submit" onClick={() => placeBet("up")} disabled={amt <= 0}>
-            {amt > 0 ? `Buy Up · ${(amt / 100).toFixed(2)} USDC` : "Enter Amount"}
+          <button className="dd-panel-submit" onClick={() => placeBet("up")} disabled={amt <= 0 || expired}>
+            {expired ? "Round Ended" : amt > 0 ? `Buy Up · ${(amt / 100).toFixed(2)} USDC` : "Enter Amount"}
           </button>
 
           <div className="dd-panel-related">

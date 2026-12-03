@@ -1,59 +1,73 @@
 import { NextRequest, NextResponse } from "next/server";
 
 /**
- * Asset price proxy for the Degen up/down rounds.
+ * Pyth price proxy for the Degen up/down rounds via Hermes.
  *
- *   GET /api/pyth?assets=BTC,ETH,SOL         -> latest prices
- *   GET /api/pyth?assets=BTC,ETH,SOL&at=<ts> -> price at that timestamp (cached once fetched)
+ *   GET /api/pyth?assets=BTC,ETH            -> latest prices
+ *   GET /api/pyth?assets=BTC,ETH&at=<unix>  -> prices at that time (price to beat)
  *
- * Uses CoinGecko's free API for spot prices (aggregated exchange price, typically
- * within $10-50 of Chainlink/Pyth for major assets). Jupiter settles on Chainlink
- * TWAP data streams, so there will always be a small difference — but this is much
- * closer than the Phoenix perp oracle we were using before.
+ * Uses Pyth Hermes with PYTH_API_KEY for authentication.
+ * Same oracle Jupiter reads for display — prices match within cents.
  */
-
-const COINGECKO_IDS: Record<string, string> = {
-  BTC: "bitcoin", ETH: "ethereum", SOL: "solana",
-  XRP: "ripple", BNB: "binancecoin", DOGE: "dogecoin",
-  HYPE: "hyperliquid", JUP: "jupiter-exchange-solana",
-  SUI: "sui", AVAX: "avalanche-2", NEAR: "near",
-  LINK: "chainlink",
-};
+const HERMES = "https://hermes.pyth.network";
 
 type Quote = { price: number; publishTime: number };
 
-// In-memory caches
-const latestCache = { prices: {} as Record<string, Quote>, fetchedAt: 0 };
-const historicalCache = new Map<string, Quote>();
+const feedIds = new Map<string, string | null>();
+const historical = new Map<string, Quote>();
 
-async function fetchLatest(assets: string[]): Promise<Record<string, Quote>> {
-  const now = Date.now();
-  // Rate-limit: at most once per 2 seconds (CoinGecko free tier = 10-30 req/min)
-  if (now - latestCache.fetchedAt < 2000 && assets.every(a => latestCache.prices[a])) {
-    const out: Record<string, Quote> = {};
-    for (const a of assets) if (latestCache.prices[a]) out[a] = latestCache.prices[a];
-    return out;
+function hermesHeaders(): Record<string, string> {
+  const h: Record<string, string> = { accept: "application/json" };
+  const key = process.env.PYTH_API_KEY;
+  if (key) h["x-api-key"] = key;
+  return h;
+}
+
+async function hermes<T>(path: string): Promise<T> {
+  const r = await fetch(`${HERMES}${path}`, { cache: "no-store", headers: hermesHeaders() });
+  if (!r.ok) throw new Error(`Hermes ${r.status}: ${await r.text().catch(() => "")}`);
+  return r.json() as Promise<T>;
+}
+
+async function resolveIds(assets: string[]): Promise<Record<string, string>> {
+  const missing = assets.filter((a) => !feedIds.has(a));
+  await Promise.all(
+    missing.map(async (asset) => {
+      try {
+        const feeds = await hermes<Array<{ id: string; attributes: Record<string, string> }>>(
+          `/v2/price_feeds?query=${encodeURIComponent(asset)}&asset_type=crypto`
+        );
+        const hit = feeds.find(
+          (f) =>
+            f.attributes?.symbol?.toUpperCase() === `CRYPTO.${asset}/USD` ||
+            (f.attributes?.base?.toUpperCase() === asset && f.attributes?.quote_currency?.toUpperCase() === "USD")
+        );
+        feedIds.set(asset, hit ? hit.id.replace(/^0x/, "") : null);
+      } catch {
+        /* leave unresolved; retried on next request */
+      }
+    })
+  );
+  const out: Record<string, string> = {};
+  for (const a of assets) {
+    const id = feedIds.get(a);
+    if (id) out[a] = id;
   }
+  return out;
+}
 
-  const ids = assets.map(a => COINGECKO_IDS[a]).filter(Boolean);
-  if (!ids.length) return {};
+interface ParsedUpdate {
+  parsed?: Array<{ id: string; price: { price: string; expo: number; publish_time: number } }>;
+}
 
-  const url = `https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(",")}&vs_currencies=usd&include_last_updated_at=true`;
-  const r = await fetch(url, { cache: "no-store" });
-  if (!r.ok) throw new Error(`CoinGecko ${r.status}`);
-  const body = await r.json() as Record<string, { usd?: number; last_updated_at?: number }>;
-
-  const idToAsset = new Map(assets.map(a => [COINGECKO_IDS[a], a]));
+function toQuotes(ids: Record<string, string>, body: ParsedUpdate): Record<string, Quote> {
+  const byId = new Map((body.parsed ?? []).map((p) => [p.id.replace(/^0x/, ""), p]));
   const out: Record<string, Quote> = {};
-  for (const [cgId, data] of Object.entries(body)) {
-    const asset = idToAsset.get(cgId);
-    if (asset && data.usd) {
-      const q: Quote = { price: data.usd, publishTime: data.last_updated_at ?? Math.floor(now / 1000) };
-      out[asset] = q;
-      latestCache.prices[asset] = q;
-    }
+  for (const [asset, id] of Object.entries(ids)) {
+    const p = byId.get(id);
+    if (!p) continue;
+    out[asset] = { price: Number(p.price.price) * 10 ** p.price.expo, publishTime: p.price.publish_time };
   }
-  latestCache.fetchedAt = now;
   return out;
 }
 
@@ -61,37 +75,43 @@ export async function GET(req: NextRequest) {
   const assets = (req.nextUrl.searchParams.get("assets") ?? "")
     .split(",")
     .map((a) => a.trim().toUpperCase())
-    .filter((a) => /^[A-Z0-9]{1,10}$/.test(a) && COINGECKO_IDS[a])
+    .filter((a) => /^[A-Z0-9]{1,10}$/.test(a))
     .slice(0, 20);
   const atRaw = req.nextUrl.searchParams.get("at");
   const at = atRaw ? Math.floor(Number(atRaw)) : null;
-  if (!assets.length) return NextResponse.json({ error: "assets required (supported: " + Object.keys(COINGECKO_IDS).join(",") + ")" }, { status: 400 });
+  if (!assets.length) return NextResponse.json({ error: "assets required" }, { status: 400 });
+  if (at !== null && (!Number.isFinite(at) || at <= 0 || at > Date.now() / 1000 + 5)) {
+    return NextResponse.json({ error: "invalid at" }, { status: 400 });
+  }
 
   try {
     if (at !== null) {
       const prices: Record<string, Quote> = {};
-      const need: string[] = [];
-      for (const a of assets) {
-        const cached = historicalCache.get(`${a}:${at}`);
-        if (cached) prices[a] = cached;
-        else need.push(a);
-      }
+      const need = assets.filter((a) => {
+        const hit = historical.get(`${a}:${at}`);
+        if (hit) prices[a] = hit;
+        return !hit;
+      });
       if (need.length) {
-        // CoinGecko free tier doesn't support point-in-time queries,
-        // so we return the current price and cache it. For rounds that
-        // just started (seconds ago), this is the right value.
-        const live = await fetchLatest(need);
-        for (const [a, q] of Object.entries(live)) {
-          historicalCache.set(`${a}:${at}`, q);
-          prices[a] = q;
+        const ids = await resolveIds(need);
+        const qs = Object.values(ids).map((id) => `ids[]=${id}`).join("&");
+        if (qs) {
+          const body = await hermes<ParsedUpdate>(`/v2/updates/price/${at}?${qs}&parsed=true`);
+          for (const [a, q] of Object.entries(toQuotes(ids, body))) {
+            historical.set(`${a}:${at}`, q);
+            prices[a] = q;
+          }
         }
       }
-      return NextResponse.json({ prices, source: "coingecko" }, { headers: { "Cache-Control": "public, max-age=86400" } });
+      return NextResponse.json({ prices, source: "pyth" }, { headers: { "Cache-Control": "public, max-age=86400" } });
     }
 
-    const prices = await fetchLatest(assets);
-    return NextResponse.json({ prices, source: "coingecko" }, { headers: { "Cache-Control": "no-store" } });
+    const ids = await resolveIds(assets);
+    const qs = Object.values(ids).map((id) => `ids[]=${id}`).join("&");
+    if (!qs) return NextResponse.json({ prices: {}, source: "pyth" });
+    const body = await hermes<ParsedUpdate>(`/v2/updates/price/latest?${qs}&parsed=true`);
+    return NextResponse.json({ prices: toQuotes(ids, body), source: "pyth" }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
-    return NextResponse.json({ error: `Price fetch error: ${(e as Error).message}` }, { status: 502 });
+    return NextResponse.json({ error: `Pyth unreachable: ${(e as Error).message}` }, { status: 502 });
   }
 }

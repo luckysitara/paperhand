@@ -139,13 +139,27 @@ function toQuotes(assetToFeed: Record<string, string>, body: ParsedUpdate): Reco
   return out;
 }
 
-async function fetchPythHistorical(assets: string[], at: number): Promise<Record<string, Quote> | null> {
+let pythBackoffUntil = 0;
+let pythBackoffMs = 5000;
+
+async function fetchPyth(assets: string[], at: number | null): Promise<Record<string, Quote> | null> {
+  if (Date.now() < pythBackoffUntil) return null;
   const mapped: Record<string, string> = {};
   for (const a of assets) { const id = PYTH_FEEDS[a]; if (id) mapped[a] = id; }
   if (!Object.keys(mapped).length) return null;
   const qs = Object.values(mapped).map((id) => `ids[]=${id}`).join("&");
-  const r = await fetch(`${HERMES}/v2/updates/price/${at}?${qs}&parsed=true`, { cache: "no-store", headers: hermesHeaders() });
-  if (!r.ok) return null;
+  const path = at !== null
+    ? `/v2/updates/price/${at}?${qs}&parsed=true`
+    : `/v2/updates/price/latest?${qs}&parsed=true`;
+  const r = await fetch(`${HERMES}${path}`, { cache: "no-store", headers: hermesHeaders() });
+  if (!r.ok) {
+    if (r.status === 429) {
+      pythBackoffUntil = Date.now() + pythBackoffMs;
+      pythBackoffMs = Math.min(pythBackoffMs * 2, 60000);
+    }
+    return null;
+  }
+  pythBackoffMs = 5000;
   return toQuotes(mapped, (await r.json()) as ParsedUpdate);
 }
 
@@ -175,7 +189,7 @@ export async function GET(req: NextRequest) {
         return !hit;
       });
       if (need.length) {
-        const pyth = await fetchPythHistorical(need, at);
+        const pyth = await fetchPyth(need, at);
         if (pyth) {
           for (const [a, q] of Object.entries(pyth)) {
             historical.set(`${a}:${at}`, q);
@@ -186,7 +200,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ prices, source: "pyth" }, { headers: { "Cache-Control": "public, max-age=86400" } });
     }
 
-    // Latest: 1) WebSocket cache, 2) CoinGecko REST
+    // Latest: 1) Pyth Hermes (matches Jupiter), 2) WS cache, 3) CoinGecko REST
+    const pyth = await fetchPyth(assets, null);
+    if (pyth && Object.keys(pyth).length > 0) {
+      return NextResponse.json({ prices: pyth, source: "pyth" }, { headers: { "Cache-Control": "no-store" } });
+    }
+
     const now = Math.floor(Date.now() / 1000);
     const wsPrices: Record<string, Quote> = {};
     let wsHit = 0;
@@ -200,7 +219,6 @@ export async function GET(req: NextRequest) {
 
     const rest = await fetchCoinGeckoRest(assets);
     if (rest && Object.keys(rest).length > 0) {
-      // Merge: prefer WS (fresher) over REST where available
       const merged = { ...rest, ...wsPrices };
       const src = wsHit > 0 ? "coingecko-ws+rest" : "coingecko";
       return NextResponse.json({ prices: merged, source: src }, { headers: { "Cache-Control": "no-store" } });

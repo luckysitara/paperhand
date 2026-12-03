@@ -719,11 +719,12 @@ function PerpsView({
     const sq = perpQuery.toLowerCase();
     if (sq) syms = syms.filter(s => s.toLowerCase().includes(sq));
     if (perpFilter === "favourite") syms = syms.filter(s => favourites.has(s));
+    syms = syms.filter(s => CRYPTO_SYMBOLS.includes(s) || stats[s]?.mark_price);
     return syms.map(s => {
       const m = perpMarkets.find(pm => pm.symbol === s);
       return { symbol: s, displayName: m?.displayName, marketStatus: "active", leverageTiers: m?.leverageTiers, metadata: m?.metadata } as PhoenixMarket;
     });
-  }, [perpMarkets, perpQuery, perpFilter, favourites]);
+  }, [perpMarkets, perpQuery, perpFilter, favourites, stats]);
 
   const sel = stats[selected];
   const selMarket = perpMarkets.find(m => m.symbol === selected);

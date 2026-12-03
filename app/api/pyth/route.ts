@@ -24,22 +24,7 @@ const LAZER_IDS: Record<string, number> = {
 };
 const LAZER_ID_TO_ASSET = new Map(Object.entries(LAZER_IDS).map(([a, id]) => [id, a]));
 
-// ── Pyth Hermes feed IDs (hex, for historical queries) ──────────────────
-const HERMES = "https://hermes.pyth.network";
-const PYTH_FEEDS: Record<string, string> = {
-  BTC: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
-  ETH: "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
-  SOL: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
-  BNB: "2f95862b045670cd22bee3114c39763a4a08beeb663b145d283c31d7d1101c4f",
-  XRP: "ec5d399846a9209f3fe5881d70aae9268c94339ff9817c4aa6058cb3737323ac",
-  DOGE: "dcef50dd0a4cd2dcc17e45df1676dcb336a11a61c69df7a0299b0150c672d25c",
-  HYPE: "880d94d573015a483b3c6a1a1f42781cfa1db3691a2eaec7b1b29ad3bb7b66d3",
-  JUP: "0a0408d619e9380abad35060f9192039ed5042fa6f82301d0e48bb52be830996",
-  SUI: "23d7315113f5b1d3ba7a83604c44b94d79f4fd69af77f804fc7f920a6dc65744",
-  AVAX: "93da3352f9f1d105fdfe4971cfa80e9dd777bfc5d0f683ebb6e1294b92137bb7",
-  NEAR: "c415de8d2efa7bbeb3bb9aaaa1364e7444e5c8b065d35aed4b0e54f1fae2b4f8",
-  LINK: "8ac0c70fff57e9aefdf5edf44b51d62c2d433653cbb2cf5cc06bb115af04d221",
-};
+// ── (Hermes removed — Lazer key doesn't auth Hermes; using snapshots + CoinGecko) ──
 
 // ── CoinGecko ID mapping (fallback) ─────────────────────────────────────
 const CG_IDS: Record<string, string> = {
@@ -130,43 +115,69 @@ async function fetchCoinGeckoRest(assets: string[]): Promise<Record<string, Quot
   return out;
 }
 
-// ── Pyth Hermes REST (historical only, with backoff) ────────────────────
+// ── Historical price (Lazer snapshots + CoinGecko range) ────────────────
 const historical = new Map<string, Quote>();
-let pythBackoffUntil = 0;
-let pythBackoffMs = 5000;
 
-function hermesHeaders(): Record<string, string> {
-  const h: Record<string, string> = { accept: "application/json" };
-  const key = process.env.PYTH_API_KEY;
-  if (key) h["Authorization"] = `Bearer ${key}`;
-  return h;
-}
+// Automatically snapshot Lazer prices every 30s for historical lookups
+const lazerSnapshots = new Map<string, Quote[]>();
+const MAX_SNAP = 120;
 
-interface ParsedUpdate {
-  parsed?: Array<{ id: string; price: { price: string; expo: number; publish_time: number } }>;
-}
-
-async function fetchPythHistorical(assets: string[], at: number): Promise<Record<string, Quote> | null> {
-  if (Date.now() < pythBackoffUntil) return null;
-  const mapped: Record<string, string> = {};
-  for (const a of assets) { const id = PYTH_FEEDS[a]; if (id) mapped[a] = id; }
-  if (!Object.keys(mapped).length) return null;
-  const qs = Object.values(mapped).map((id) => `ids[]=${id}`).join("&");
-  const r = await fetch(`${HERMES}/v2/updates/price/${at}?${qs}&parsed=true`, { cache: "no-store", headers: hermesHeaders() });
-  if (!r.ok) {
-    if (r.status === 429) { pythBackoffUntil = Date.now() + pythBackoffMs; pythBackoffMs = Math.min(pythBackoffMs * 2, 60000); }
-    return null;
+function snapshotLazer() {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [asset, q] of lazerCache.entries()) {
+    if (now - q.publishTime > 10) continue;
+    let arr = lazerSnapshots.get(asset);
+    if (!arr) { arr = []; lazerSnapshots.set(asset, arr); }
+    arr.push({ price: q.price, publishTime: q.publishTime });
+    if (arr.length > MAX_SNAP) arr.splice(0, arr.length - MAX_SNAP);
   }
-  pythBackoffMs = 5000;
-  const body = (await r.json()) as ParsedUpdate;
-  const byId = new Map((body.parsed ?? []).map((p) => [p.id.replace(/^0x/, ""), p]));
+}
+setInterval(snapshotLazer, 30_000);
+
+function findSnapshot(asset: string, at: number): Quote | null {
+  const arr = lazerSnapshots.get(asset);
+  if (!arr || !arr.length) return null;
+  let best: Quote | null = null;
+  let bestDiff = Infinity;
+  for (const q of arr) {
+    const d = Math.abs(q.publishTime - at);
+    if (d < bestDiff) { bestDiff = d; best = q; }
+  }
+  return best && bestDiff <= 120 ? best : null;
+}
+
+async function fetchCoinGeckoHistorical(assets: string[], at: number): Promise<Record<string, Quote> | null> {
+  const key = process.env.COINGECKO_API_KEY;
+  if (!key) return null;
+  const base = "https://pro-api.coingecko.com";
+  const headers: Record<string, string> = { "x-cg-pro-api-key": key };
+
   const out: Record<string, Quote> = {};
-  for (const [asset, feedId] of Object.entries(mapped)) {
-    const p = byId.get(feedId);
-    if (!p) continue;
-    out[asset] = { price: Number(p.price.price) * 10 ** p.price.expo, publishTime: p.price.publish_time };
-  }
-  return out;
+  const from = at - 300;
+  const to = at + 300;
+
+  await Promise.all(assets.map(async (a) => {
+    const cgId = CG_IDS[a];
+    if (!cgId) return;
+    try {
+      const r = await fetch(
+        `${base}/api/v3/coins/${cgId}/market_chart/range?vs_currency=usd&from=${from}&to=${to}`,
+        { cache: "no-store", headers }
+      );
+      if (!r.ok) return;
+      const data = await r.json() as { prices?: [number, number][] };
+      const pts = data.prices ?? [];
+      if (!pts.length) return;
+      let best = pts[0];
+      let bestD = Math.abs(best[0] / 1000 - at);
+      for (const pt of pts) {
+        const d = Math.abs(pt[0] / 1000 - at);
+        if (d < bestD) { bestD = d; best = pt; }
+      }
+      out[a] = { price: best[1], publishTime: Math.floor(best[0] / 1000) };
+    } catch { /* skip */ }
+  }));
+  return Object.keys(out).length ? out : null;
 }
 
 // ── Route handler ───────────────────────────────────────────────────────
@@ -186,24 +197,41 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Historical: Pyth Hermes for point-in-time oracle price
+    // Historical: Lazer snapshots → CoinGecko range → Lazer current (for very recent)
     if (at !== null) {
       const prices: Record<string, Quote> = {};
-      const need = assets.filter((a) => {
-        const hit = historical.get(`${a}:${at}`);
-        if (hit) prices[a] = hit;
-        return !hit;
-      });
+      const need: string[] = [];
+      for (const a of assets) {
+        const cached = historical.get(`${a}:${at}`);
+        if (cached) { prices[a] = cached; continue; }
+        const snap = findSnapshot(a, at);
+        if (snap) { historical.set(`${a}:${at}`, snap); prices[a] = snap; continue; }
+        need.push(a);
+      }
       if (need.length) {
-        const pyth = await fetchPythHistorical(need, at);
-        if (pyth) {
-          for (const [a, q] of Object.entries(pyth)) {
+        const cg = await fetchCoinGeckoHistorical(need, at);
+        if (cg) {
+          for (const [a, q] of Object.entries(cg)) {
             historical.set(`${a}:${at}`, q);
             prices[a] = q;
           }
+          need.splice(0, need.length, ...need.filter(a => !cg[a]));
         }
       }
-      return NextResponse.json({ prices, source: "pyth" }, { headers: { "Cache-Control": "public, max-age=86400" } });
+      // For very recent timestamps (< 2 min ago), use current Lazer price
+      const now = Math.floor(Date.now() / 1000);
+      if (need.length && now - at < 120) {
+        for (const a of need) {
+          const q = lazerCache.get(a);
+          if (q && q.price > 0) {
+            const approx = { price: q.price, publishTime: at };
+            historical.set(`${a}:${at}`, approx);
+            prices[a] = approx;
+          }
+        }
+      }
+      const src = Object.keys(prices).length ? "snapshot" : "none";
+      return NextResponse.json({ prices, source: src }, { headers: { "Cache-Control": "public, max-age=300" } });
     }
 
     // Latest: 1) Pyth Lazer cache (real-time), 2) CoinGecko REST

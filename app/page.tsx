@@ -575,12 +575,11 @@ function DegenSections({ rounds, stats, perpMarkets, onSelectRound }: {
   }, [perpMarkets, stats, pyth]);
 
   const assets = useMemo(() => {
-    const seen = new Set<string>();
-    const order: string[] = [];
-    for (const r of rounds) {
-      if (!seen.has(r.asset)) { seen.add(r.asset); order.push(r.asset); }
-    }
-    return order;
+    const seen = new Set(rounds.map(r => r.asset));
+    const priority = ["BTC", "SOL", "ETH"];
+    const ordered = priority.filter(a => seen.has(a));
+    for (const a of seen) if (!priority.includes(a)) ordered.push(a);
+    return ordered;
   }, [rounds]);
 
   if (rounds.length === 0) {
@@ -1627,16 +1626,23 @@ function MarketsInner() {
 
   const availableAssets = useMemo(() => {
     const s = new Set(degenRounds.map(r => r.asset));
-    return Array.from(s).sort();
+    const priority = ["BTC", "SOL", "ETH"];
+    const ordered = priority.filter(a => s.has(a));
+    for (const a of s) if (!priority.includes(a)) ordered.push(a);
+    return ordered;
   }, [degenRounds]);
 
   const filteredDegen = useMemo(() => {
+    const priority: Record<string, number> = { BTC: 0, SOL: 1, ETH: 2 };
     let r = degenRounds.filter(x => x.status === "live" || x.status === "upcoming");
     if (degenAsset !== "All") r = r.filter(x => x.asset === degenAsset);
     if (degenWindow !== "all") r = r.filter(x => x.window === degenWindow);
     return r.sort((a, b) => {
       if (a.status === "live" && b.status !== "live") return -1;
       if (b.status === "live" && a.status !== "live") return 1;
+      const pa = priority[a.asset] ?? 99;
+      const pb = priority[b.asset] ?? 99;
+      if (pa !== pb) return pa - pb;
       return a.openTime - b.openTime;
     });
   }, [degenRounds, degenAsset, degenWindow]);

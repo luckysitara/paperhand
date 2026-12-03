@@ -19,21 +19,71 @@ Built for the Solana Foundation **Perps and Prediction Markets** hackathon (Dec 
   - Perps: Phoenix server-built isolated market order instructions (`/v1/ix/place-isolated-market-order`) → v0 transaction → wallet signs → RPC. Close with a reduce-only order.
 - **Portfolio:** paper or live positions across both venues.
 
-## Run it
+## Prerequisites
+
+- **Node.js** >= 18 (tested on v22)
+- **npm** >= 9
+
+## Environment Variables
+
+Create a `.env.local` file in the project root with:
+
+```env
+JUPITER_API_KEY=         # Required — get from developers.jup.ag/portal
+NEXT_PUBLIC_RPC_URL=     # Required — Solana RPC (e.g. Helius: https://mainnet.helius-rpc.com/?api-key=YOUR_KEY)
+PYTH_API_KEY=            # Required — Pyth Lazer key from app.pyth.com (powers real-time price feeds)
+PHOENIX_API_URL=         # Optional — Phoenix perps API base URL (defaults to https://perp-api.phoenix.trade)
+COINGECKO_API_KEY=       # Optional — CoinGecko Pro key for fallback prices
+```
+
+## Quick Start
 
 ```bash
+# 1. Install dependencies
 npm install
-cp .env.example .env.local   # add JUPITER_API_KEY (developers.jup.ag/portal) and an RPC URL
-npm run dev                  # http://localhost:3000
+
+# 2. Set up environment variables
+cp .env.example .env.local
+# Edit .env.local and fill in your API keys
+
+# 3. Start the development server
+npm run dev
+# App runs at http://localhost:3000
+
+# Or specify a custom port:
+npm run dev -- -p 3002
+# App runs at http://localhost:3002
 ```
 
-Offline UI development without keys or network:
+## Other Commands
 
 ```bash
-MOCK_APIS=1 npm run dev
+npm run build      # Production build
+npm start          # Start production server (run build first)
+npm run typecheck  # TypeScript type checking
 ```
 
-Deploy: any Next.js host (Vercel works out of the box). Set the same env vars there.
+## Troubleshooting
+
+If you see a **blank white page / 500 error** after editing code:
+
+```bash
+# Clear the Next.js build cache and restart
+rm -rf .next
+npm run dev
+```
+
+If the port is already in use:
+
+```bash
+# Kill the process on the port and restart
+fuser -k 3000/tcp    # or 3002/tcp if using custom port
+npm run dev
+```
+
+## Deploy
+
+Any Next.js host works (Vercel, Railway, etc). Set the same env vars from `.env.local` in your host's environment settings.
 
 ## Architecture
 

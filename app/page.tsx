@@ -1960,6 +1960,26 @@ function MarketsInner() {
           </div>
         </aside>
       )}
+
+      {/* Mobile bottom nav — visible when sidebar is hidden */}
+      <nav className="markets-mobile-nav">
+        <button className={isPerps ? "active" : ""} onClick={() => { setFeed("perps"); setQuery(""); }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+          <span>Perps</span>
+        </button>
+        <button className={(!isDegen && !isPerps && !isPortfolio) ? "active" : ""} onClick={() => { setFeed("trending"); setQuery(""); }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+          <span>Predict</span>
+        </button>
+        <button className={isDegen ? "active" : ""} onClick={switchToDegen}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          <span>Degen</span>
+        </button>
+        <button className={isPortfolio ? "active" : ""} onClick={() => { setFeed("portfolio"); setQuery(""); }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16"/><path d="M3 21h18"/><path d="M9 7h6"/><path d="M9 11h6"/></svg>
+          <span>Portfolio</span>
+        </button>
+      </nav>
     </div>
   );
 }

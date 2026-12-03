@@ -124,9 +124,25 @@ body:has(.markets-layout) .footer { display: none; }
 }
 /* Tablet portrait: drop right sidebar too */
 @media (max-width: 768px) {
-  .markets-layout { grid-template-columns: 1fr; grid-template-rows: 52px 1fr; }
+  .markets-layout { grid-template-columns: 1fr; grid-template-rows: 48px 1fr; }
   .sidebar-right { display: none; }
-  .markets-header { grid-column: 1; }
+  .markets-header { grid-column: 1; padding: 0 10px; gap: 8px; }
+  .header-search { max-width: none; min-width: 0; padding: 7px 10px; gap: 6px; }
+  .header-search-text { font-size: 13px; }
+  .search-kbd { display: none; }
+  .header-right { gap: 6px; }
+  .header-right .balance { display: none; }
+  .seg button { padding: 4px 10px; font-size: 11px; }
+  .wallet-adapter-button { height: 32px !important; padding: 0 10px !important; font-size: 11px !important; }
+  .wallet-adapter-button-start-icon { display: none !important; }
+  .degen-topbar { padding: 0 10px; }
+  .degen-scroll { padding: 0 10px 24px; }
+  .degen-detail { padding: 12px 10px; }
+}
+@media (max-width: 480px) {
+  .markets-header { gap: 6px; }
+  .header-search { padding: 6px 8px; }
+  .header-right .seg { display: none; }
 }
 
 /* Left Sidebar — Jupiter-style full-height nav rail */
@@ -159,6 +175,19 @@ body:has(.markets-layout) .footer { display: none; }
 /* Markets center — flex column: pinned headers + scrollable body */
 .markets-center { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 .hide-desktop { display: none; }
+
+/* Mobile bottom nav for markets layout */
+.markets-mobile-nav { display: none; }
+@media (max-width: 1100px) {
+  .markets-mobile-nav { display: flex; position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; height: 56px; background: rgba(8, 9, 11, 0.95); backdrop-filter: blur(14px); border-top: 1px solid var(--line); align-items: stretch; padding: 0 4px; }
+  .markets-mobile-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted); font-size: 10px; font-weight: 500; transition: color 0.15s; background: none; border: 0; cursor: pointer; }
+  .markets-mobile-nav button svg { opacity: 0.5; transition: opacity 0.15s; }
+  .markets-mobile-nav button.active { color: var(--lime); }
+  .markets-mobile-nav button.active svg { opacity: 1; stroke: var(--lime); }
+  .markets-layout { grid-template-rows: 48px 1fr; }
+  .markets-center { padding-bottom: 56px; }
+  .degen-container { padding-bottom: 56px; }
+}
 
 /* Jupiter-style Degen Cards — responsive 2→1 columns */
 /* Degen — Jupiter-style vertical asset sections */
@@ -227,6 +256,10 @@ body:has(.markets-layout) .footer { display: none; }
   .degen-cards-col { grid-template-columns: 1fr; }
   .drc-val { font-size: 14px; }
   .jup-btn { padding: 8px 4px; font-size: 12px; }
+  .degen-topbar-filters { flex-wrap: wrap; }
+  .degen-topbar-promo { font-size: 11px; padding: 6px 10px; }
+  .degen-asset-label { font-size: 14px; }
+  .degen-round-card { padding: 10px; }
 }
 
 /* Degen Detail View */
@@ -574,7 +607,7 @@ body:has(.markets-layout) .footer { display: none; }
 .predict-cards::-webkit-scrollbar { display: none; }
 
 @media (max-width: 1100px) { .predict-filter-col { display: none; } }
-@media (max-width: 768px) { .predict-header { padding: 8px 10px; } .predict-cats { display: none; } .predict-cards { padding: 0; } }
+@media (max-width: 768px) { .predict-container { padding: 0 8px; } .predict-header { padding: 8px 4px; } .predict-cats { display: none; } .predict-cards { padding: 0; } .predict-topnav { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; } .predict-topnav::-webkit-scrollbar { display: none; } .ptn-tab { flex: none; white-space: nowrap; font-size: 12px; padding: 6px 10px; } }
 
 /* ---------- Degen inline cards ---------- */
 .degen-card-inline .degen-card-meta { display: flex; align-items: center; gap: 8px; margin-top: 2px; }

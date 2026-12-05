@@ -5,12 +5,15 @@ import { marketState } from "@/lib/pmamm-helpers";
 
 const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 const MUSDC_DEVNET = new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ");
-const DEVNET_RPC = "https://api.devnet.solana.com";
 const FAUCET_URL = "https://pm-amm-devnet.vercel.app/api/faucet";
+
+function getDevnetRpc(): string {
+  return process.env.ORBITFLARE_DEVNET_RPC || "https://api.devnet.solana.com";
+}
 
 let _conn: Connection | null = null;
 function getConnection() {
-  if (!_conn) _conn = new Connection(DEVNET_RPC, "confirmed");
+  if (!_conn) _conn = new Connection(getDevnetRpc(), "confirmed");
   return _conn;
 }
 
@@ -46,7 +49,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         programId: PROGRAM_ID.toString(),
         collateralMint: MUSDC_DEVNET.toString(),
-        rpc: DEVNET_RPC,
+        rpc: getDevnetRpc(),
         faucetUrl: FAUCET_URL,
       });
     }

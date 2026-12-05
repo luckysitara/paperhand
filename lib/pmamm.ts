@@ -8,8 +8,22 @@ import bs58 from "bs58";
 
 const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 const MUSDC_DEVNET = new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ");
-const DEVNET_RPC = "https://api.devnet.solana.com";
+const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
 const BURNER_KEY = "conviction.burner.v1";
+
+let _resolvedRpc = "";
+async function resolveDevnetRpc(): Promise<string> {
+  if (_resolvedRpc) return _resolvedRpc;
+  try {
+    const r = await fetch("/api/pmamm?action=config");
+    if (r.ok) {
+      const data = await r.json();
+      if (data.rpc) { _resolvedRpc = data.rpc; return _resolvedRpc; }
+    }
+  } catch {}
+  _resolvedRpc = DEFAULT_DEVNET_RPC;
+  return _resolvedRpc;
+}
 
 // ── Burner Wallet ──────────────────────────────────────────────────────
 
@@ -50,8 +64,8 @@ export async function fundBurner(walletPubkey: string): Promise<{ ok: boolean; e
 // ── pm-AMM Client ──────────────────────────────────────────────────────
 
 let _devnetConn: Connection | null = null;
-function getDevnetConnection() {
-  if (!_devnetConn) _devnetConn = new Connection(DEVNET_RPC, "confirmed");
+function getDevnetConnection(rpc?: string) {
+  if (!_devnetConn) _devnetConn = new Connection(rpc ?? DEFAULT_DEVNET_RPC, "confirmed");
   return _devnetConn;
 }
 
@@ -179,32 +193,36 @@ export function useBurnerWallet(): BurnerState {
   const kpRef = useRef<Keypair | null>(null);
 
   useEffect(() => {
-    const { keypair, isNew } = getBurnerWallet();
-    kpRef.current = keypair;
-    setPubkey(keypair.publicKey.toString());
-    clientRef.current = createPmAmmClient(keypair);
+    const init = async () => {
+      const rpc = await resolveDevnetRpc();
+      const { keypair, isNew } = getBurnerWallet();
+      kpRef.current = keypair;
+      setPubkey(keypair.publicKey.toString());
+      _devnetConn = null;
+      const conn = getDevnetConnection(rpc);
+      clientRef.current = createPmAmmClient(keypair);
 
-    const checkBalance = async () => {
-      try {
-        const conn = getDevnetConnection();
-        const sol = await conn.getBalance(keypair.publicKey);
-        setBalance(sol / 1e9);
-        setFunded(sol > 0);
-        setLoading(false);
-      } catch {
-        setLoading(false);
-      }
-    };
+      const checkBalance = async () => {
+        try {
+          const sol = await conn.getBalance(keypair.publicKey);
+          setBalance(sol / 1e9);
+          setFunded(sol > 0);
+          setLoading(false);
+        } catch {
+          setLoading(false);
+        }
+      };
 
-    if (isNew) {
-      fundBurner(keypair.publicKey.toString()).then(r => {
+      if (isNew) {
+        const r = await fundBurner(keypair.publicKey.toString());
         if (!r.ok) setError(r.error ?? null);
         else setFunded(true);
-        checkBalance();
-      });
-    } else {
-      checkBalance();
-    }
+        await checkBalance();
+      } else {
+        await checkBalance();
+      }
+    };
+    init();
   }, []);
 
   const fund = useCallback(async () => {

@@ -9,7 +9,7 @@ import {
 import { Buffer } from "buffer";
 import type { ApiInstruction } from "./types";
 
-export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://api.mainnet-beta.solana.com";
+export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || process.env.NEXT_PUBLIC_ORBITFLARE_RPC || "https://api.mainnet-beta.solana.com";
 
 type SignTx = <T extends VersionedTransaction>(tx: T) => Promise<T>;
 

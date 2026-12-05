@@ -30,10 +30,12 @@ Create a `.env.local` file in the project root with:
 
 ```env
 JUPITER_API_KEY=         # Required — get from developers.jup.ag/portal
-NEXT_PUBLIC_RPC_URL=     # Required — Solana RPC (e.g. Helius: https://mainnet.helius-rpc.com/?api-key=YOUR_KEY)
+NEXT_PUBLIC_RPC_URL=     # Required — Solana mainnet RPC (e.g. Helius or OrbitFlare)
 PYTH_API_KEY=            # Required — Pyth Lazer key from app.pyth.com (powers real-time price feeds)
 PHOENIX_API_URL=         # Optional — Phoenix perps API base URL (defaults to https://perp-api.phoenix.trade)
 COINGECKO_API_KEY=       # Optional — CoinGecko Pro key for fallback prices
+ORBITFLARE_DEVNET_RPC=   # Optional — OrbitFlare devnet RPC for pm-AMM trades (fallback: api.devnet.solana.com)
+NEXT_PUBLIC_ORBITFLARE_RPC=  # Optional — OrbitFlare mainnet RPC as fallback for NEXT_PUBLIC_RPC_URL
 ```
 
 ## Quick Start

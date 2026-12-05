@@ -7,13 +7,17 @@ const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y")
 const MUSDC_DEVNET = new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ");
 const FAUCET_URL = "https://pm-amm-devnet.vercel.app/api/faucet";
 
+const DEVNET_PUBLIC = "https://api.devnet.solana.com";
+
 function getDevnetRpc(): string {
-  return process.env.ORBITFLARE_DEVNET_RPC || "https://api.devnet.solana.com";
+  return process.env.DEVNET_RPC_URL || DEVNET_PUBLIC;
 }
 
 let _conn: Connection | null = null;
 function getConnection() {
-  if (!_conn) _conn = new Connection(getDevnetRpc(), "confirmed");
+  if (!_conn) {
+    _conn = new Connection(getDevnetRpc(), { commitment: "confirmed" });
+  }
   return _conn;
 }
 
@@ -121,10 +125,16 @@ async function getStats() {
   }, { headers: { "Cache-Control": "public, max-age=30" } });
 }
 
+let _marketsCache: { data: unknown; ts: number } | null = null;
+const MARKETS_TTL = 30_000;
+
 async function getActiveMarkets() {
+  if (_marketsCache && Date.now() - _marketsCache.ts < MARKETS_TTL) {
+    return NextResponse.json(_marketsCache.data, { headers: { "Cache-Control": "public, max-age=10" } });
+  }
+
   const client = getReadClient();
   const markets = await client.fetchAllMarkets();
-  const now = Math.floor(Date.now() / 1000);
 
   const active = markets
     .filter(m => m.account && !m.account.resolved)
@@ -145,5 +155,7 @@ async function getActiveMarkets() {
     .sort((a, b) => a.secondsLeft - b.secondsLeft)
     .slice(0, 50);
 
-  return NextResponse.json({ markets: active }, { headers: { "Cache-Control": "public, max-age=10" } });
+  const result = { markets: active };
+  _marketsCache = { data: result, ts: Date.now() };
+  return NextResponse.json(result, { headers: { "Cache-Control": "public, max-age=10" } });
 }

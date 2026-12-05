@@ -112,7 +112,7 @@ function recordClose(s: PaperState, label: string, pnl: number): PaperState {
 export function paperBuyPrediction(p: Omit<PaperPrediction, "id" | "kind" | "contracts" | "cost" | "openedAt"> & { usd: number }) {
   load();
   if (p.usd > state.balance) throw new Error("Not enough paper balance");
-  if (!(p.entryPrice > 0 && p.entryPrice < 1)) throw new Error("No valid price for this side");
+  if (p.entryPrice <= 0 || p.entryPrice >= 1) throw new Error("Price out of range — odds too extreme");
   const pos: PaperPrediction = {
     id: uid(),
     kind: "prediction",

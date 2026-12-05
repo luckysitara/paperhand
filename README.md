@@ -29,13 +29,20 @@ Built for the Solana Foundation **Perps and Prediction Markets** hackathon (Dec 
 Create a `.env.local` file in the project root with:
 
 ```env
+# Required for live data
 JUPITER_API_KEY=         # Required — get from developers.jup.ag/portal
-NEXT_PUBLIC_RPC_URL=     # Required — Solana mainnet RPC (e.g. Helius or OrbitFlare)
-PYTH_API_KEY=            # Required — Pyth Lazer key from app.pyth.com (powers real-time price feeds)
-PHOENIX_API_URL=         # Optional — Phoenix perps API base URL (defaults to https://perp-api.phoenix.trade)
-COINGECKO_API_KEY=       # Optional — CoinGecko Pro key for fallback prices
-ORBITFLARE_DEVNET_RPC=   # Optional — OrbitFlare devnet RPC for pm-AMM trades (fallback: api.devnet.solana.com)
-NEXT_PUBLIC_ORBITFLARE_RPC=  # Optional — OrbitFlare mainnet RPC as fallback for NEXT_PUBLIC_RPC_URL
+PYTH_API_KEY=            # Required — Pyth Lazer key from app.pyth.com (real-time price feeds)
+
+# Optional — mainnet RPC (only needed for live wallet trading, not paper mode)
+NEXT_PUBLIC_RPC_URL=     # Solana mainnet RPC (e.g. Helius, OrbitFlare). Falls back to public RPC.
+
+# Optional — OrbitFlare mainnet RPC (hackathon sponsor, free dev plan)
+NEXT_PUBLIC_ORBITFLARE_RPC=  # OrbitFlare mainnet RPC (e.g. http://ny.rpc.orbitflare.com)
+ORBITFLARE_API_KEY=          # OrbitFlare license key (e.g. ORBIT-XXXXX-XXXXXX-XXXXXX)
+
+# Optional extras
+PHOENIX_API_URL=         # Phoenix perps API base URL (defaults to https://perp-api.phoenix.trade)
+COINGECKO_API_KEY=       # CoinGecko Pro key for fallback prices
 ```
 
 ## Quick Start

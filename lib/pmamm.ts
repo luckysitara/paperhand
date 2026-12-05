@@ -65,7 +65,9 @@ export async function fundBurner(walletPubkey: string): Promise<{ ok: boolean; e
 
 let _devnetConn: Connection | null = null;
 function getDevnetConnection(rpc?: string) {
-  if (!_devnetConn) _devnetConn = new Connection(rpc ?? DEFAULT_DEVNET_RPC, "confirmed");
+  if (!_devnetConn) {
+    _devnetConn = new Connection(rpc ?? DEFAULT_DEVNET_RPC, "confirmed");
+  }
   return _devnetConn;
 }
 

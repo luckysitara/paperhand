@@ -56,7 +56,7 @@ function ensureLazer() {
     sock.send(JSON.stringify({
       type: "subscribe",
       subscriptionId: 1,
-      channel: "fixed_rate@1000ms",
+      channel: "fixed_rate@200ms",
       formats: [],
       properties: ["price", "exponent"],
       priceFeedIds: feedIds,
@@ -115,24 +115,59 @@ async function fetchCoinGeckoRest(assets: string[]): Promise<Record<string, Quot
   return out;
 }
 
-// ── Historical price (Lazer snapshots + CoinGecko range) ────────────────
+// ── Historical price (precise-moment capture + rolling snapshots + CoinGecko) ──
 const historical = new Map<string, Quote>();
 
-// Automatically snapshot Lazer prices every 30s for historical lookups
+// Rolling Lazer snapshots every 1s for near-miss lookups
 const lazerSnapshots = new Map<string, Quote[]>();
-const MAX_SNAP = 120;
+const MAX_SNAP = 1800; // 1s × 1800 = 30 min of history
 
 function snapshotLazer() {
   const now = Math.floor(Date.now() / 1000);
   for (const [asset, q] of lazerCache.entries()) {
-    if (now - q.publishTime > 10) continue;
+    if (now - q.publishTime > 3) continue;
     let arr = lazerSnapshots.get(asset);
     if (!arr) { arr = []; lazerSnapshots.set(asset, arr); }
+    // Dedupe: skip if same publishTime as last entry
+    if (arr.length && arr[arr.length - 1].publishTime === q.publishTime) continue;
     arr.push({ price: q.price, publishTime: q.publishTime });
     if (arr.length > MAX_SNAP) arr.splice(0, arr.length - MAX_SNAP);
   }
 }
-setInterval(snapshotLazer, 30_000);
+setInterval(snapshotLazer, 1_000);
+
+// Precise-moment capture: when a client requests a future openTime,
+// schedule a capture at that exact second so the price-to-beat is accurate.
+const scheduledCaptures = new Set<string>();
+
+function schedulePreciseCapture(asset: string, at: number) {
+  const key = `${asset}:${at}`;
+  if (scheduledCaptures.has(key) || historical.has(key)) return;
+  const delay = at * 1000 - Date.now();
+  if (delay < -5000 || delay > 20 * 60 * 1000) return;
+  scheduledCaptures.add(key);
+  let bestDiff = Infinity;
+  const capture = () => {
+    const q = lazerCache.get(asset);
+    if (!q || q.price <= 0) return;
+    const diff = Math.abs(q.publishTime - at);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      historical.set(key, { price: q.price, publishTime: q.publishTime });
+    }
+  };
+  if (delay <= 0) {
+    capture();
+    scheduledCaptures.delete(key);
+  } else {
+    // Burst: capture at -200ms, 0, +200ms, +400ms, +600ms, +800ms, +1000ms
+    for (const offset of [-200, 0, 200, 400, 600, 800, 1000]) {
+      const t = delay + offset;
+      if (t > 0) setTimeout(capture, t);
+    }
+    setTimeout(() => scheduledCaptures.delete(key), delay + 1500);
+  }
+}
 
 function findSnapshot(asset: string, at: number): Quote | null {
   const arr = lazerSnapshots.get(asset);
@@ -143,7 +178,8 @@ function findSnapshot(asset: string, at: number): Quote | null {
     const d = Math.abs(q.publishTime - at);
     if (d < bestDiff) { bestDiff = d; best = q; }
   }
-  return best && bestDiff <= 120 ? best : null;
+  // With 1s snapshots, accept within 3s; fall through to CoinGecko otherwise
+  return best && bestDiff <= 3 ? best : null;
 }
 
 async function fetchCoinGeckoHistorical(assets: string[], at: number): Promise<Record<string, Quote> | null> {
@@ -197,8 +233,15 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Historical: Lazer snapshots → CoinGecko range → Lazer current (for very recent)
+    // Historical: precise capture → 5s snapshots → CoinGecko → current Lazer
     if (at !== null) {
+      const now = Math.floor(Date.now() / 1000);
+
+      // If this openTime is in the future or just now, schedule precise captures
+      if (at >= now - 2) {
+        for (const a of assets) schedulePreciseCapture(a, at);
+      }
+
       const prices: Record<string, Quote> = {};
       const need: string[] = [];
       for (const a of assets) {
@@ -219,7 +262,6 @@ export async function GET(req: NextRequest) {
         }
       }
       // For very recent timestamps (< 2 min ago), use current Lazer price
-      const now = Math.floor(Date.now() / 1000);
       if (need.length && now - at < 120) {
         for (const a of need) {
           const q = lazerCache.get(a);

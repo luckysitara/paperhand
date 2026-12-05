@@ -16,7 +16,7 @@ import { useWatchlist, toggleWatch, removeWatch } from "@/lib/watchlist";
 import Sparkline from "@/components/Sparkline";
 import TokenIcon from "@/components/TokenIcon";
 import { usePythPrices, useOpenPrices } from "@/lib/pyth";
-import { usePmAmmTrading } from "@/lib/pmamm";
+// pm-AMM market data fetched via /api/pmamm
 import type { Category, JupEvent, PhoenixMarket, PhoenixStats } from "@/lib/types";
 
 const TVChart = dynamic(() => import("@/components/TVChart"), { ssr: false });
@@ -298,7 +298,7 @@ function DegenRoundCard({ round, currentPrice, priceToBeat, onClick }: {
   const isUp = diff !== null ? diff >= 0 : null;
   const upPct = Math.round(round.upPrice * 100);
   const downPct = Math.round(round.downPrice * 100);
-  const noLiquidity = (upPct === 100 && downPct === 0) || (upPct === 0 && downPct === 100);
+  const noLiquidity = upPct >= 99 || upPct <= 1 || downPct >= 99 || downPct <= 1;
 
   return (
     <div className={`degen-round-card ${expired ? "degen-round-expired" : ""}`} onClick={onClick} style={onClick ? { cursor: "pointer" } : undefined}>
@@ -382,10 +382,8 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [tradeMode, setTradeMode] = useState<"paper" | "onchain">("paper");
   const paper = usePaper();
-  const pmamm = usePmAmmTrading();
-  const [ammMarketPda, setAmmMarketPda] = useState<string | null>(null);
-  const [ammCreating, setAmmCreating] = useState(false);
-  const [ammStatus, setAmmStatus] = useState<string | null>(null);
+  const [ammMarkets, setAmmMarkets] = useState<{ pda: string; name: string; yesPrice: number; noPrice: number; secondsLeft: number }[]>([]);
+  const [ammLoading, setAmmLoading] = useState(false);
 
   const detailAssets = useMemo(() => [round.asset], [round.asset]);
   const pyth = usePythPrices(detailAssets);
@@ -418,25 +416,21 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
   const fmt12 = (d: Date) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
   const upPct = Math.round(round.upPrice * 100);
   const downPct = Math.round(round.downPrice * 100);
-  const noLiquidity = (upPct === 100 && downPct === 0) || (upPct === 0 && downPct === 100);
+  const noLiquidity = upPct >= 99 || upPct <= 1 || downPct >= 99 || downPct <= 1;
   const amt = typeof betAmount === "number" ? betAmount : 0;
 
+  const [tradeSuccess, setTradeSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/pmamm?action=markets")
+      .then(r => r.json())
+      .then(d => setAmmMarkets(d.markets?.slice(0, 10) ?? []))
+      .catch(() => {})
+      .finally(() => setAmmLoading(false));
+  }, []);
+
   const placeBet = async (side: "up" | "down") => {
-    if (amt <= 0) return;
-    if (tradeMode === "onchain") {
-      if (!pmamm.client || !ammMarketPda) {
-        setAmmStatus("No market available. Create one first.");
-        return;
-      }
-      setAmmStatus(`Placing ${side} bet on-chain...`);
-      const trade = await pmamm.placeBet(round.roundId, ammMarketPda, side, amt / 100);
-      if (trade) {
-        setAmmStatus(`Traded! ${trade.tokensOut.toFixed(2)} tokens. Sig: ${trade.signature.slice(0, 8)}...`);
-      } else {
-        setAmmStatus(pmamm.lastError ?? "Trade failed");
-      }
-      return;
-    }
+    if (amt <= 0 || tradeMode !== "paper") return;
     try {
       paperBuyPrediction({
         marketId: round.roundId, eventId: round.roundId,
@@ -444,27 +438,13 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
         isYes: side === "up", entryPrice: side === "up" ? round.upPrice : round.downPrice,
         usd: amt / 100,
       });
-    } catch {}
-  };
-
-  const createAmmMarket = async () => {
-    if (!pmamm.client || ammCreating) return;
-    setAmmCreating(true);
-    setAmmStatus("Creating pm-AMM market on devnet...");
-    try {
-      const { createDegenMarket } = await import("@/lib/pmamm");
-      const result = await createDegenMarket(pmamm.client, round.asset, round.window, 50);
-      setAmmMarketPda(result.marketPda);
-      setAmmStatus(`Market created! ${result.marketPda.slice(0, 8)}...`);
-      await fetch("/api/pmamm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "register-market", roundId: round.roundId, marketPda: result.marketPda }),
-      });
+      const cost = (amt / 100).toFixed(2);
+      setTradeSuccess(`${side.toUpperCase()} · $${cost} at ${side === "up" ? upPct : downPct}¢`);
+      setTimeout(() => setTradeSuccess(null), 3000);
     } catch (e) {
-      setAmmStatus(`Failed: ${(e as Error).message}`);
+      setTradeSuccess(`Error: ${(e as Error).message}`);
+      setTimeout(() => setTradeSuccess(null), 4000);
     }
-    setAmmCreating(false);
   };
 
   return (
@@ -549,34 +529,38 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
             </div>
           </div>
 
-          {/* Paper / On-chain toggle */}
+          {/* Paper / pm-AMM toggle */}
           <div className="dd-mode-toggle">
             <button className={tradeMode === "paper" ? "dd-mode-btn active" : "dd-mode-btn"} onClick={() => setTradeMode("paper")}>Paper</button>
-            <button className={tradeMode === "onchain" ? "dd-mode-btn active" : "dd-mode-btn"} onClick={() => setTradeMode("onchain")}>On-chain (Devnet)</button>
+            <button className={tradeMode === "onchain" ? "dd-mode-btn active" : "dd-mode-btn"} onClick={() => setTradeMode("onchain")}>pm-AMM</button>
           </div>
 
           {tradeMode === "onchain" && (
             <div className="dd-amm-info">
-              <div className="dd-amm-wallet">
-                <span className="dd-amm-label">Burner Wallet</span>
-                <span className="dd-amm-val">{pmamm.pubkey ? `${pmamm.pubkey.slice(0, 4)}...${pmamm.pubkey.slice(-4)}` : "..."}</span>
-                {!pmamm.funded && <button className="dd-amm-fund-btn" onClick={pmamm.fund} disabled={pmamm.loading}>Fund 1,000 mUSDC</button>}
-                {pmamm.funded && <span className="dd-amm-funded">Funded</span>}
+              <div className="dd-amm-status" style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
+                Live prediction markets on Solana devnet via pm-AMM
               </div>
-              {!ammMarketPda && (
-                <button className="dd-amm-create-btn" onClick={createAmmMarket} disabled={ammCreating || !pmamm.funded}>
-                  {ammCreating ? "Creating..." : "Create pm-AMM Market"}
-                </button>
-              )}
-              {ammMarketPda && (
-                <div className="dd-amm-market">
-                  <span className="dd-amm-label">Market</span>
-                  <a href={`https://solscan.io/account/${ammMarketPda}?cluster=devnet`} target="_blank" rel="noopener" className="dd-amm-link">
-                    {ammMarketPda.slice(0, 6)}...{ammMarketPda.slice(-4)}
-                  </a>
+              {ammLoading && <div className="dd-amm-status">Loading markets...</div>}
+              {!ammLoading && ammMarkets.length === 0 && <div className="dd-amm-status">No active markets right now</div>}
+              {ammMarkets.map(m => (
+                <div key={m.pda} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderBottom: "1px solid var(--border)", fontSize: 13 }}>
+                  <div style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", paddingRight: 8 }}>
+                    <a href={`https://solscan.io/account/${m.pda}?cluster=devnet`} target="_blank" rel="noopener" style={{ color: "var(--cyan)" }}>
+                      {m.name.length > 35 ? m.name.slice(0, 35) + "..." : m.name}
+                    </a>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, fontSize: 12, flexShrink: 0 }}>
+                    <span style={{ color: "var(--green)" }}>Y {(m.yesPrice * 100).toFixed(0)}¢</span>
+                    <span style={{ color: "var(--red, #e54d4d)" }}>N {(m.noPrice * 100).toFixed(0)}¢</span>
+                    <span className="muted">{Math.floor(m.secondsLeft / 60)}m</span>
+                  </div>
+                </div>
+              ))}
+              {ammMarkets.length > 0 && (
+                <div style={{ marginTop: 8, fontSize: 11, color: "var(--text-muted)" }}>
+                  {ammMarkets.length} markets shown · Powered by PREDICT pm-AMM on Solana devnet
                 </div>
               )}
-              {ammStatus && <div className="dd-amm-status">{ammStatus}</div>}
             </div>
           )}
 
@@ -592,16 +576,15 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
             </div>
           </div>
 
+          {tradeMode === "paper" && (<>
           <div className="dd-panel-pay">
             <div className="dd-panel-pay-label">You&apos;re paying <span className="muted">
-              {tradeMode === "onchain"
-                ? (pmamm.funded ? "1,000 mUSDC (devnet)" : "Fund wallet first")
-                : (paper.balance > 0 ? `◎ ${(paper.balance / 100).toFixed(0)} USDC` : "")}
+              {paper.balance > 0 ? `${usd(paper.balance)} paper` : ""}
             </span></div>
             <div className="dd-panel-pay-row">
               <div className="dd-panel-token">
                 <svg width="18" height="18" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#2775CA"/><text x="16" y="21" textAnchor="middle" fill="#fff" fontSize="14" fontWeight="700">$</text></svg>
-                {tradeMode === "onchain" ? "mUSDC" : "USDC"}
+                USDC
               </div>
               <span className="dd-panel-pay-val">{(amt / 100).toFixed(2)}</span>
             </div>
@@ -609,28 +592,24 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
 
           <div className="dd-panel-odds">
             <span>Odds</span>
-            <span>{upPct}¢</span>
+            <span>Up {upPct}¢ / Down {downPct}¢</span>
           </div>
 
-          <button className="dd-panel-submit" onClick={() => placeBet("up")} disabled={amt <= 0 || expired || (tradeMode === "onchain" && (!ammMarketPda || pmamm.busy))}>
-            {expired ? "Round Ended"
-              : pmamm.busy ? "Sending tx..."
-              : tradeMode === "onchain" && !ammMarketPda ? "Create Market First"
-              : amt > 0 ? `Buy Up · ${(amt / 100).toFixed(2)} ${tradeMode === "onchain" ? "mUSDC" : "USDC"}` : "Enter Amount"}
-          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="dd-panel-submit" style={{ flex: 1, background: "var(--green)" }} onClick={() => placeBet("up")} disabled={amt <= 0 || expired}>
+              {expired ? "Round Ended" : amt > 0 ? `Up · $${(amt / 100).toFixed(2)}` : "Enter Amount"}
+            </button>
+            <button className="dd-panel-submit" style={{ flex: 1, background: "var(--red, #e54d4d)" }} onClick={() => placeBet("down")} disabled={amt <= 0 || expired}>
+              {expired ? "Round Ended" : amt > 0 ? `Down · $${(amt / 100).toFixed(2)}` : "Enter Amount"}
+            </button>
+          </div>
 
-          {tradeMode === "onchain" && pmamm.trades.length > 0 && (
-            <div className="dd-panel-related">
-              <div className="dd-panel-related-title">Recent On-chain Trades</div>
-              {pmamm.trades.slice(0, 5).map(t => (
-                <div key={t.signature} className="dd-panel-event">
-                  <span className={t.side === "up" ? "pos" : "neg"}>{t.side.toUpperCase()}</span>{" "}
-                  {t.amountUsdc.toFixed(2)} mUSDC → {t.tokensOut.toFixed(2)} tokens{" "}
-                  <a href={`https://solscan.io/tx/${t.signature}?cluster=devnet`} target="_blank" rel="noopener" style={{ color: "var(--cyan)", fontSize: 11 }}>tx</a>
-                </div>
-              ))}
+          {tradeSuccess && (
+            <div style={{ padding: "8px 12px", marginTop: 8, borderRadius: 8, background: tradeSuccess.startsWith("Error") ? "rgba(229,77,77,0.15)" : "rgba(69,214,145,0.15)", color: tradeSuccess.startsWith("Error") ? "var(--red, #e54d4d)" : "var(--green, #45d691)", fontSize: 13, textAlign: "center" }}>
+              {tradeSuccess}
             </div>
           )}
+          </>)}
 
           {tradeMode === "paper" && (
             <div className="dd-panel-related">

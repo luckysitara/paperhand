@@ -1190,3 +1190,25 @@ html, body { overflow-x: hidden; }
 .dd-result-label { font-size: 13px; color: var(--muted); }
 .dd-expired-badge { display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); margin-left: auto; }
 .dd-no-liq { font-size: 12px; color: var(--muted); font-style: italic; }
+
+/* ---------- pm-AMM On-chain Trading ---------- */
+.dd-mode-toggle { display: flex; gap: 2px; padding: 2px; background: var(--surface-2); border-radius: 8px; margin-bottom: 10px; }
+.dd-mode-btn { flex: 1; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+.dd-mode-btn.active { background: var(--surface); color: var(--text); }
+.dd-mode-btn:hover:not(.active) { color: var(--text); }
+
+.dd-amm-info { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+.dd-amm-wallet { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dd-amm-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+.dd-amm-val { font-size: 12px; color: var(--text); font-family: monospace; }
+.dd-amm-funded { font-size: 11px; color: var(--green); font-weight: 600; }
+.dd-amm-fund-btn { padding: 3px 8px; font-size: 11px; border-radius: 4px; border: 1px solid var(--lime); background: transparent; color: var(--lime); cursor: pointer; }
+.dd-amm-fund-btn:hover { background: rgba(199,242,132,0.1); }
+.dd-amm-fund-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.dd-amm-create-btn { padding: 6px 12px; font-size: 12px; font-weight: 600; border-radius: 6px; border: 0; background: var(--lime); color: var(--bg); cursor: pointer; transition: opacity 0.15s; }
+.dd-amm-create-btn:hover { opacity: 0.9; }
+.dd-amm-create-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.dd-amm-market { display: flex; align-items: center; gap: 8px; }
+.dd-amm-link { font-size: 12px; color: var(--cyan); font-family: monospace; text-decoration: none; }
+.dd-amm-link:hover { text-decoration: underline; }
+.dd-amm-status { font-size: 11px; color: var(--muted); padding: 4px 0; }

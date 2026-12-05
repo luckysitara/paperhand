@@ -16,6 +16,7 @@ import { useWatchlist, toggleWatch, removeWatch } from "@/lib/watchlist";
 import Sparkline from "@/components/Sparkline";
 import TokenIcon from "@/components/TokenIcon";
 import { usePythPrices, useOpenPrices } from "@/lib/pyth";
+import { usePmAmmTrading } from "@/lib/pmamm";
 import type { Category, JupEvent, PhoenixMarket, PhoenixStats } from "@/lib/types";
 
 const TVChart = dynamic(() => import("@/components/TVChart"), { ssr: false });
@@ -379,7 +380,12 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
 }) {
   const [betAmount, setBetAmount] = useState<number | "">(100);
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
+  const [tradeMode, setTradeMode] = useState<"paper" | "onchain">("paper");
   const paper = usePaper();
+  const pmamm = usePmAmmTrading();
+  const [ammMarketPda, setAmmMarketPda] = useState<string | null>(null);
+  const [ammCreating, setAmmCreating] = useState(false);
+  const [ammStatus, setAmmStatus] = useState<string | null>(null);
 
   const detailAssets = useMemo(() => [round.asset], [round.asset]);
   const pyth = usePythPrices(detailAssets);
@@ -415,8 +421,22 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
   const noLiquidity = (upPct === 100 && downPct === 0) || (upPct === 0 && downPct === 100);
   const amt = typeof betAmount === "number" ? betAmount : 0;
 
-  const placeBet = (side: "up" | "down") => {
+  const placeBet = async (side: "up" | "down") => {
     if (amt <= 0) return;
+    if (tradeMode === "onchain") {
+      if (!pmamm.client || !ammMarketPda) {
+        setAmmStatus("No market available. Create one first.");
+        return;
+      }
+      setAmmStatus(`Placing ${side} bet on-chain...`);
+      const trade = await pmamm.placeBet(round.roundId, ammMarketPda, side, amt / 100);
+      if (trade) {
+        setAmmStatus(`Traded! ${trade.tokensOut.toFixed(2)} tokens. Sig: ${trade.signature.slice(0, 8)}...`);
+      } else {
+        setAmmStatus(pmamm.lastError ?? "Trade failed");
+      }
+      return;
+    }
     try {
       paperBuyPrediction({
         marketId: round.roundId, eventId: round.roundId,
@@ -425,6 +445,26 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
         usd: amt / 100,
       });
     } catch {}
+  };
+
+  const createAmmMarket = async () => {
+    if (!pmamm.client || ammCreating) return;
+    setAmmCreating(true);
+    setAmmStatus("Creating pm-AMM market on devnet...");
+    try {
+      const { createDegenMarket } = await import("@/lib/pmamm");
+      const result = await createDegenMarket(pmamm.client, round.asset, round.window, 50);
+      setAmmMarketPda(result.marketPda);
+      setAmmStatus(`Market created! ${result.marketPda.slice(0, 8)}...`);
+      await fetch("/api/pmamm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "register-market", roundId: round.roundId, marketPda: result.marketPda }),
+      });
+    } catch (e) {
+      setAmmStatus(`Failed: ${(e as Error).message}`);
+    }
+    setAmmCreating(false);
   };
 
   return (
@@ -505,9 +545,40 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
             <TokenIcon symbol={round.asset} size={24} />
             <div>
               <div className="dd-panel-title">{round.asset} Up or Down {round.window}m</div>
-              <div className="dd-panel-side">Buy Up</div>
+              <div className="dd-panel-side">Buy {tradeMode === "onchain" ? "on pm-AMM" : "Paper"}</div>
             </div>
           </div>
+
+          {/* Paper / On-chain toggle */}
+          <div className="dd-mode-toggle">
+            <button className={tradeMode === "paper" ? "dd-mode-btn active" : "dd-mode-btn"} onClick={() => setTradeMode("paper")}>Paper</button>
+            <button className={tradeMode === "onchain" ? "dd-mode-btn active" : "dd-mode-btn"} onClick={() => setTradeMode("onchain")}>On-chain (Devnet)</button>
+          </div>
+
+          {tradeMode === "onchain" && (
+            <div className="dd-amm-info">
+              <div className="dd-amm-wallet">
+                <span className="dd-amm-label">Burner Wallet</span>
+                <span className="dd-amm-val">{pmamm.pubkey ? `${pmamm.pubkey.slice(0, 4)}...${pmamm.pubkey.slice(-4)}` : "..."}</span>
+                {!pmamm.funded && <button className="dd-amm-fund-btn" onClick={pmamm.fund} disabled={pmamm.loading}>Fund 1,000 mUSDC</button>}
+                {pmamm.funded && <span className="dd-amm-funded">Funded</span>}
+              </div>
+              {!ammMarketPda && (
+                <button className="dd-amm-create-btn" onClick={createAmmMarket} disabled={ammCreating || !pmamm.funded}>
+                  {ammCreating ? "Creating..." : "Create pm-AMM Market"}
+                </button>
+              )}
+              {ammMarketPda && (
+                <div className="dd-amm-market">
+                  <span className="dd-amm-label">Market</span>
+                  <a href={`https://solscan.io/account/${ammMarketPda}?cluster=devnet`} target="_blank" rel="noopener" className="dd-amm-link">
+                    {ammMarketPda.slice(0, 6)}...{ammMarketPda.slice(-4)}
+                  </a>
+                </div>
+              )}
+              {ammStatus && <div className="dd-amm-status">{ammStatus}</div>}
+            </div>
+          )}
 
           <div className="dd-panel-tabs">
             <button className={orderType === "market" ? "dd-tab active" : "dd-tab"} onClick={() => setOrderType("market")}>Market</button>
@@ -522,11 +593,15 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
           </div>
 
           <div className="dd-panel-pay">
-            <div className="dd-panel-pay-label">You&apos;re paying <span className="muted">{paper.balance > 0 ? `◎ ${(paper.balance / 100).toFixed(0)} USDC` : ""}</span></div>
+            <div className="dd-panel-pay-label">You&apos;re paying <span className="muted">
+              {tradeMode === "onchain"
+                ? (pmamm.funded ? "1,000 mUSDC (devnet)" : "Fund wallet first")
+                : (paper.balance > 0 ? `◎ ${(paper.balance / 100).toFixed(0)} USDC` : "")}
+            </span></div>
             <div className="dd-panel-pay-row">
               <div className="dd-panel-token">
                 <svg width="18" height="18" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#2775CA"/><text x="16" y="21" textAnchor="middle" fill="#fff" fontSize="14" fontWeight="700">$</text></svg>
-                USDC
+                {tradeMode === "onchain" ? "mUSDC" : "USDC"}
               </div>
               <span className="dd-panel-pay-val">{(amt / 100).toFixed(2)}</span>
             </div>
@@ -537,16 +612,34 @@ function DegenDetail({ round, stats, perpMarkets, onBack }: {
             <span>{upPct}¢</span>
           </div>
 
-          <button className="dd-panel-submit" onClick={() => placeBet("up")} disabled={amt <= 0 || expired}>
-            {expired ? "Round Ended" : amt > 0 ? `Buy Up · ${(amt / 100).toFixed(2)} USDC` : "Enter Amount"}
+          <button className="dd-panel-submit" onClick={() => placeBet("up")} disabled={amt <= 0 || expired || (tradeMode === "onchain" && (!ammMarketPda || pmamm.busy))}>
+            {expired ? "Round Ended"
+              : pmamm.busy ? "Sending tx..."
+              : tradeMode === "onchain" && !ammMarketPda ? "Create Market First"
+              : amt > 0 ? `Buy Up · ${(amt / 100).toFixed(2)} ${tradeMode === "onchain" ? "mUSDC" : "USDC"}` : "Enter Amount"}
           </button>
 
-          <div className="dd-panel-related">
-            <div className="dd-panel-related-title">Related Events</div>
-            {["What price will Bitcoin hit in 2026?", "What price will Ethereum hit in 2026?", "What price will Solana hit in 2026?"].map(e => (
-              <div key={e} className="dd-panel-event">{e}</div>
-            ))}
-          </div>
+          {tradeMode === "onchain" && pmamm.trades.length > 0 && (
+            <div className="dd-panel-related">
+              <div className="dd-panel-related-title">Recent On-chain Trades</div>
+              {pmamm.trades.slice(0, 5).map(t => (
+                <div key={t.signature} className="dd-panel-event">
+                  <span className={t.side === "up" ? "pos" : "neg"}>{t.side.toUpperCase()}</span>{" "}
+                  {t.amountUsdc.toFixed(2)} mUSDC → {t.tokensOut.toFixed(2)} tokens{" "}
+                  <a href={`https://solscan.io/tx/${t.signature}?cluster=devnet`} target="_blank" rel="noopener" style={{ color: "var(--cyan)", fontSize: 11 }}>tx</a>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tradeMode === "paper" && (
+            <div className="dd-panel-related">
+              <div className="dd-panel-related-title">Related Events</div>
+              {["What price will Bitcoin hit in 2026?", "What price will Ethereum hit in 2026?", "What price will Solana hit in 2026?"].map(e => (
+                <div key={e} className="dd-panel-event">{e}</div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
